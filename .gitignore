@@ -1,0 +1,25 @@
+# .NET / Visual Studio / Rider
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.nupkg
+*.snupkg
+
+# Dalamud packaging outputs
+**/bin/**
+**/obj/**
+latest.zip
+
+# Local reference folders (not part of this repository)
+Dalamud.NET.Sdk/
+EchoXIV/
+
+# OS / Misc
+.DS_Store
+Thumbs.db

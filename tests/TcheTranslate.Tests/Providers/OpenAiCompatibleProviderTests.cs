@@ -1,0 +1,146 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using TcheTranslate.Core.Models;
+using TcheTranslate.Core.Providers;
+using Xunit;
+
+namespace TcheTranslate.Tests.Providers;
+
+public sealed class OpenAiCompatibleProviderTests
+{
+    [Fact]
+    public async Task TranslateAsync_ReturnsCleanedTranslation_AndSendsExpectedPayload()
+    {
+        HttpRequestMessage? capturedRequest = null;
+        string? capturedBody = null;
+
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedRequest = req;
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "role": "assistant",
+                        "content": "\"pull everything\""
+                      }
+                    }
+                  ]
+                }
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var options = new OpenAiCompatibleOptions(
+            BaseUrl: "https://api.example.com/v1/",
+            ApiKey: "sk-test-123",
+            Model: "gpt-4o-mini");
+
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            options,
+            glossary: new Dictionary<string, string> { ["TB"] = "Tankbuster" });
+
+        var result = await provider.TranslateAsync(new TranslationRequest(
+            Text: "puxa tudo",
+            SourceLanguage: "Portuguese (BR)",
+            TargetLanguage: "English",
+            Channel: ChatChannel.Party));
+
+        Assert.True(result.Success);
+        Assert.Equal("pull everything", result.TranslatedText);
+        Assert.Equal("openai-compatible", result.ProviderId);
+        Assert.NotNull(capturedRequest);
+        Assert.Equal("https://api.example.com/v1/chat/completions", capturedRequest!.RequestUri!.ToString());
+        Assert.Equal("Bearer", capturedRequest.Headers.Authorization?.Scheme);
+        Assert.Equal("sk-test-123", capturedRequest.Headers.Authorization?.Parameter);
+
+        Assert.NotNull(capturedBody);
+        using var doc = JsonDocument.Parse(capturedBody!);
+        Assert.Equal("gpt-4o-mini", doc.RootElement.GetProperty("model").GetString());
+        var messages = doc.RootElement.GetProperty("messages");
+        Assert.Contains("Tankbuster", messages[0].GetProperty("content").GetString());
+        Assert.Contains("<<<puxa tudo>>>", messages[1].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task TranslateAsync_StripsEchoedDelimitersAndQuotes()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "role": "assistant",
+                        "content": "<<<\"でもそれイヤだああ >.<\">>>"
+                      }
+                    }
+                  ]
+                }
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model"));
+
+        var result = await provider.TranslateAsync(new TranslationRequest(
+            "mas nao quero issoooo >.<", "Auto", "Japanese", ChatChannel.Say));
+
+        Assert.True(result.Success);
+        Assert.Equal("でもそれイヤだああ >.<", result.TranslatedText);
+    }
+
+    [Fact]
+    public async Task TranslateAsync_ReturnsFailure_OnHttp429()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent("{\"error\":\"rate_limit\"}")
+            }));
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model"));
+
+        var result = await provider.TranslateAsync(new TranslationRequest(
+            "oi", "Auto", "English", ChatChannel.Say));
+
+        Assert.False(result.Success);
+        Assert.Contains("429", result.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions")]
+    [InlineData("https://api.openai.com/v1/", "https://api.openai.com/v1/chat/completions")]
+    [InlineData("http://localhost:11434/v1/chat/completions", "http://localhost:11434/v1/chat/completions")]
+    public void BuildChatCompletionsUri_NormalizesEndpoint(string baseUrl, string expected)
+    {
+        var uri = OpenAiCompatibleProvider.BuildChatCompletionsUri(baseUrl);
+        Assert.Equal(expected, uri?.ToString());
+    }
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) => responder(request, cancellationToken);
+    }
+}

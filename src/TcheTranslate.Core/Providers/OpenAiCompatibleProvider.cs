@@ -1,0 +1,230 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TcheTranslate.Core.Context;
+using TcheTranslate.Core.Models;
+
+namespace TcheTranslate.Core.Providers;
+
+/// <summary>
+/// Translates chat messages via any OpenAI-compatible /chat/completions endpoint.
+/// </summary>
+public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private readonly HttpClient _httpClient;
+    private readonly OpenAiCompatibleOptions _options;
+    private readonly GlossaryPromptBuilder _promptBuilder;
+    private readonly IReadOnlyDictionary<string, string>? _glossary;
+    private readonly string? _customInstructions;
+
+    public OpenAiCompatibleProvider(
+        HttpClient httpClient,
+        OpenAiCompatibleOptions options,
+        GlossaryPromptBuilder? promptBuilder = null,
+        IReadOnlyDictionary<string, string>? glossary = null,
+        string? customInstructions = null)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _promptBuilder = promptBuilder ?? new GlossaryPromptBuilder();
+        _glossary = glossary;
+        _customInstructions = customInstructions;
+    }
+
+    public string Id => _options.ProviderId;
+    public string DisplayName => _options.DisplayName;
+
+    public async Task<TranslationResult> TranslateAsync(
+        TranslationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var sw = Stopwatch.StartNew();
+
+        if (string.IsNullOrWhiteSpace(_options.BaseUrl))
+        {
+            return Failure(sw, "LLM Base URL is not configured.");
+        }
+
+        if (string.IsNullOrWhiteSpace(_options.Model))
+        {
+            return Failure(sw, "LLM Model is not configured.");
+        }
+
+        var endpoint = BuildChatCompletionsUri(_options.BaseUrl);
+        if (endpoint is null)
+        {
+            return Failure(sw, $"Invalid LLM Base URL: '{_options.BaseUrl}'.");
+        }
+
+        var messages = new List<ChatMessagePayload>
+        {
+            new("system", _promptBuilder.BuildSystemPrompt(
+                request.SourceLanguage,
+                request.TargetLanguage,
+                _glossary,
+                _customInstructions))
+        };
+
+        if (request.RecentContext is { Count: > 0 })
+        {
+            var contextBlock = string.Join("\n", request.RecentContext);
+            messages.Add(new("system", $"Recent outgoing chat context for continuity:\n{contextBlock}"));
+        }
+
+        messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage)));
+
+        var payload = new ChatCompletionRequest(
+            Model: _options.Model.Trim(),
+            Messages: messages,
+            Temperature: _options.Temperature);
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(payload, JsonOptions),
+                Encoding.UTF8,
+                "application/json")
+        };
+
+        if (!string.IsNullOrWhiteSpace(_options.ApiKey))
+        {
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey.Trim());
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var timeoutSeconds = Math.Clamp(_options.TimeoutSeconds, 1, 60);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+        try
+        {
+            using var response = await _httpClient
+                .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+
+            var responseBody = await response.Content
+                .ReadAsStringAsync(timeoutCts.Token)
+                .ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return Failure(sw, $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {TruncateError(responseBody)}");
+            }
+
+            var parsed = JsonSerializer.Deserialize<ChatCompletionResponse>(responseBody, JsonOptions);
+            var content = parsed?.Choices?.FirstOrDefault()?.Message?.Content;
+
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                return Failure(sw, "LLM returned an empty translation.");
+            }
+
+            var cleaned = StripWrappingQuotes(content.Trim());
+            sw.Stop();
+
+            return new TranslationResult(
+                Success: true,
+                TranslatedText: cleaned,
+                ProviderId: Id,
+                LatencyMs: sw.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Failure(sw, $"Request timed out after {timeoutSeconds}s.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return Failure(sw, $"Network error: {ex.Message}");
+        }
+        catch (JsonException ex)
+        {
+            return Failure(sw, $"Invalid JSON response from LLM: {ex.Message}");
+        }
+    }
+
+    public static Uri? BuildChatCompletionsUri(string baseUrl)
+    {
+        var trimmed = baseUrl.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out _))
+        {
+            return null;
+        }
+
+        if (trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+        {
+            return new Uri(trimmed, UriKind.Absolute);
+        }
+
+        return new Uri($"{trimmed}/chat/completions", UriKind.Absolute);
+    }
+
+    private static string StripWrappingQuotes(string text)
+    {
+        var current = text.Trim();
+
+        if (current.Length >= 6 && current.StartsWith("<<<", StringComparison.Ordinal) && current.EndsWith(">>>", StringComparison.Ordinal))
+        {
+            current = current[3..^3].Trim();
+        }
+
+        if (current.Length >= 2 &&
+            ((current[0] == '"' && current[^1] == '"') ||
+             (current[0] == '\'' && current[^1] == '\'')))
+        {
+            current = current[1..^1].Trim();
+        }
+
+        return current;
+    }
+
+    private static string TruncateError(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return "No response body";
+        }
+
+        var singleLine = body.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return singleLine.Length <= 180 ? singleLine : $"{singleLine[..180]}...";
+    }
+
+    private TranslationResult Failure(Stopwatch sw, string error)
+    {
+        sw.Stop();
+        return new TranslationResult(
+            Success: false,
+            TranslatedText: string.Empty,
+            ProviderId: Id,
+            LatencyMs: sw.ElapsedMilliseconds,
+            ErrorMessage: error);
+    }
+
+    private sealed record ChatCompletionRequest(
+        string Model,
+        List<ChatMessagePayload> Messages,
+        double Temperature);
+
+    private sealed record ChatMessagePayload(string Role, string Content);
+
+    private sealed class ChatCompletionResponse
+    {
+        public List<Choice>? Choices { get; set; }
+    }
+
+    private sealed class Choice
+    {
+        public MessageContent? Message { get; set; }
+    }
+
+    private sealed class MessageContent
+    {
+        public string? Content { get; set; }
+    }
+}

@@ -1,0 +1,107 @@
+# Project Structure & Solution Layout
+
+## 1. Design Philosophy: Core vs. Game Separation
+
+To keep the codebase clean and **unit-testable via `dotnet test` without launching FFXIV**, the solution separates pure C# logic from Dalamud/`FFXIVClientStructs` interop:
+
+1. **`TcheTranslate.Core`** (`net10.0` class library):
+   - Zero references to `Dalamud` or `FFXIVClientStructs`.
+   - Contains outbound slash-command parsing, UTF-8 sanitization, text macro masking, LLM providers (OpenAI-compatible & Ollama), failover routing, glossary, and rolling outbound context.
+2. **`TcheTranslate.Plugin`** (`Dalamud.NET.Sdk/15.0.0`, `net10.0-windows`, `x64`):
+   - References `TcheTranslate.Core`.
+   - Contains only the Dalamud entry point, `UIModule.ProcessChatBoxEntry` hook, `SeString` payload bridge, `IDtrBar` toggle, and `ImGui` settings UI.
+3. **`TcheTranslate.Tests`** (`net10.0`, xUnit):
+   - Unit tests for `TcheTranslate.Core` (command parsing, 500-byte UTF-8 truncation, token masking, provider JSON payloads, failover, and LRU caching).
+
+---
+
+## 2. Directory Layout
+
+```text
+ffxiv-translation-project/
+├── README.md
+├── TcheTranslate.sln
+├── .gitignore
+├── docs/
+│   ├── ARCHITECTURE.md               # Outgoing-only LLM architecture & reference analysis
+│   ├── PROJECT_STRUCTURE.md          # This file (solution layout & conventions)
+│   └── IMPLEMENTATION_PLAN.md        # Phased roadmap & acceptance criteria
+│
+├── src/
+│   ├── TcheTranslate.Core/
+│   │   ├── TcheTranslate.Core.csproj
+│   │   ├── Models/
+│   │   │   ├── ChatChannel.cs                 # Supported outbound chat channels
+│   │   │   ├── TranslationModels.cs           # TranslationRequest & TranslationResult records
+│   │   │   └── ChannelAndHistoryModels.cs     # ChannelRule, GlossaryEntry, TranslationHistoryBuffer
+│   │   ├── Parsing/
+│   │   │   ├── OutboundCommandParser.cs       # Parses /p, /fc, /t Name@World, bypass prefix
+│   │   │   └── Utf8ChatSanitizer.cs           # Strips control chars & enforces 500-byte limit
+│   │   ├── Tokens/
+│   │   │   └── TextMacroMasker.cs             # Protects <t>, <pos>, <flag>, <se.1>, <recast.*>
+│   │   ├── Logging/
+│   │   │   └── DailyFileLogger.cs             # Thread-safe daily rolling log + retention & redaction
+│   │   ├── Context/
+│   │   │   ├── OutboundContextBuffer.cs       # Rolling per-channel outbound history for LLMs
+│   │   │   └── GlossaryPromptBuilder.cs       # Builds FFXIV-aware system prompts + glossary
+│   │   ├── Providers/
+│   │   │   ├── ILlmTranslationProvider.cs
+│   │   │   ├── OpenAiCompatibleOptions.cs
+│   │   │   └── OpenAiCompatibleProvider.cs    # OpenAI, Groq, OpenRouter, DeepSeek, Ollama /v1
+│   │   └── Services/
+│   │       └── TranslationService.cs          # Primary LLM -> Auto-Failover -> Result
+│   │
+│   └── TcheTranslate.Plugin/
+│       ├── TcheTranslate.Plugin.csproj        # <Project Sdk="Dalamud.NET.Sdk/15.0.0">
+│       ├── TcheTranslate.json                 # Dalamud plugin manifest
+│       ├── Plugin.cs                          # IDalamudPlugin entry point & DI wiring
+│       ├── Configuration.cs                   # IPluginConfiguration persisted by Dalamud
+│       ├── Services/
+│       │   └── PluginServices.cs              # Dalamud [PluginService] container
+│       ├── Game/
+│       │   ├── OutboundChatHook.cs            # Hooks ExecuteCommandInner & ProcessChatBoxEntry
+│       │   ├── ActiveChannelResolver.cs       # Maps RaptureShellModule.ChatType -> ChatChannel
+│       │   ├── ChatLinkSnapshot.cs            # Captures/restores AgentChatLog link state (<item>, etc.)
+│       │   └── SeStringMasker.cs              # Preserves clickable links & Auto-Translate payloads
+│       └── UI/
+│           ├── DtrBarController.cs            # Server Info Bar quick toggle [TcheTL: EN / OFF / ...]
+│           └── ConfigWindow.cs                # 5-tab ImGui settings & history window
+│
+└── tests/
+    └── TcheTranslate.Tests/
+        ├── TcheTranslate.Tests.csproj
+        ├── TranslationModelsTests.cs
+        ├── Context/
+        │   ├── GlossaryPromptBuilderTests.cs
+        │   └── OutboundContextBufferTests.cs
+        ├── Logging/
+        │   └── DailyFileLoggerTests.cs
+        ├── Models/
+        │   └── TranslationHistoryBufferTests.cs
+        ├── Parsing/
+        │   ├── OutboundCommandParserTests.cs
+        │   └── Utf8ChatSanitizerTests.cs
+        ├── Providers/
+        │   └── OpenAiCompatibleProviderTests.cs
+        ├── Services/
+        │   └── TranslationServiceTests.cs
+        └── Tokens/
+            └── TextMacroMaskerTests.cs
+```
+
+---
+
+## 3. Notes on `Dalamud.NET.Sdk`
+
+- **SDK Reference**: `TcheTranslate.Plugin.csproj` uses `<Project Sdk="Dalamud.NET.Sdk/15.0.0">`, resolved automatically from NuGet. It sets `net10.0-windows`, `LangVersion 14.0`, `x64`, and automatically references `Dalamud`, `Dalamud.Bindings.ImGui`, `FFXIVClientStructs`, `Lumina`, `Newtonsoft.Json`, `Serilog`, and `DalamudPackager`.
+- **Local `Dalamud.NET.Sdk/` Folder**: Currently present in the workspace as a reference clone. It is not required for builds once NuGet SDK resolution is used (should be ignored in `.gitignore` or removed when initializing the root repo).
+- **Dalamud Libraries Path**: Resolved from `%APPDATA%\XIVLauncher\addon\Hooks\dev\` by default (overridable via `DALAMUD_HOME`).
+
+---
+
+## 4. Coding Conventions
+
+- **Nullable Reference Types**: Enabled (`<Nullable>enable</Nullable>`) across all projects.
+- **Async Suffix**: All async methods end in `Async` and accept a `CancellationToken`.
+- **Unsafe Code**: Confined strictly to `TcheTranslate.Plugin/Game/OutboundChatHook.cs`, `ActiveChannelResolver.cs`, and `ChatLinkSnapshot.cs`. `TcheTranslate.Core` stays 100% safe managed C#.
+- **Secret Hygiene**: Never log API keys or Authorization headers via `IPluginLog` or `DailyFileLogger` (which also redacts `Bearer` / `sk-...` patterns defensively).
