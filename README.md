@@ -26,4 +26,4 @@ An automatic, **outgoing-only (Player → World)** real-time chat translator for
 - **UI**: `Dalamud.Bindings.ImGui` + `Dalamud.Interface.Windowing`
 - **Game Interop**: `FFXIVClientStructs` + `IGameInteropProvider`
 
-...also thanks for the great name idea, Ashe!
+...also thank you for the great name idea, Ashe!
