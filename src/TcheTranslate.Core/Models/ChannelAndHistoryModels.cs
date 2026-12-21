@@ -1,7 +1,7 @@
 namespace TcheTranslate.Core.Models;
 
 /// <summary>
-/// Per-channel outbound translation settings.
+/// Per-channel outbound processing settings.
 /// </summary>
 public sealed class ChannelRule
 {
@@ -11,6 +11,16 @@ public sealed class ChannelRule
     /// Optional target language override for this channel (empty = use global TargetLanguage).
     /// </summary>
     public string TargetLanguageOverride { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional processing mode override for this channel (null = use global DefaultMode).
+    /// </summary>
+    public ProcessingMode? ModeOverride { get; set; }
+
+    /// <summary>
+    /// Optional style preset name override for this channel (empty = use global ActiveStylePresetName).
+    /// </summary>
+    public string StylePresetOverride { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -23,7 +33,16 @@ public sealed class GlossaryEntry
 }
 
 /// <summary>
-/// Immutable record of an outbound translation attempt shown in the History/Debug UI.
+/// User-defined writing style / persona preset injected into the LLM system prompt.
+/// </summary>
+public sealed class StylePreset
+{
+    public string Name { get; set; } = string.Empty;
+    public string Instructions { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Immutable record of an outbound translation or grammar-fix attempt shown in the History/Logs UI.
 /// </summary>
 public sealed record TranslationHistoryEntry(
     DateTimeOffset Timestamp,
@@ -34,10 +53,11 @@ public sealed record TranslationHistoryEntry(
     string ProviderId,
     long LatencyMs,
     bool Success,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    ProcessingMode Mode = ProcessingMode.Translate);
 
 /// <summary>
-/// Thread-safe ring buffer of recent outbound translations for the History/Debug UI.
+/// Thread-safe ring buffer of recent outbound translations for the History/Logs UI.
 /// </summary>
 public sealed class TranslationHistoryBuffer
 {

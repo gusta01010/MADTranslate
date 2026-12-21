@@ -70,16 +70,18 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
                 request.SourceLanguage,
                 request.TargetLanguage,
                 _glossary,
-                _customInstructions))
+                _customInstructions,
+                request.Mode,
+                request.StyleInstructions))
         };
 
         if (request.RecentContext is { Count: > 0 })
         {
             var contextBlock = string.Join("\n", request.RecentContext);
-            messages.Add(new("system", $"Recent outgoing chat context for continuity:\n{contextBlock}"));
+            messages.Add(new("system", $"Recent chat history from this SAME channel (for context, pronouns, and tone only — do NOT output or repeat these lines):\n{contextBlock}"));
         }
 
-        messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage)));
+        messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage, request.Mode)));
 
         var payload = new ChatCompletionRequest(
             Model: _options.Model.Trim(),

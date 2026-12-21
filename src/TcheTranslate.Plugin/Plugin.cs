@@ -7,6 +7,7 @@ using Dalamud.Plugin;
 using TcheTranslate.Core.Context;
 using TcheTranslate.Core.Logging;
 using TcheTranslate.Core.Models;
+using TcheTranslate.Core.Parsing;
 using TcheTranslate.Core.Providers;
 using TcheTranslate.Core.Services;
 using TcheTranslate.Plugin.Game;
@@ -22,10 +23,11 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration _config;
     private readonly DailyFileLogger _fileLogger;
     private readonly HttpClient _httpClient = new();
-    private readonly OutboundContextBuffer _contextBuffer = new(maxPerChannel: 10);
+    private readonly ChannelChatContextBuffer _chatContextBuffer = new(maxPerChannel: 20);
     private readonly TranslationHistoryBuffer _historyBuffer = new(capacity: 50);
     private readonly WindowSystem _windowSystem = new("TcheTranslate");
     private readonly DtrBarController _dtrBarController;
+    private readonly ChatContextListener _chatContextListener;
     private readonly ConfigWindow _configWindow;
     private readonly OutboundChatHook _outboundChatHook;
 
@@ -47,10 +49,11 @@ public sealed class Plugin : IDalamudPlugin
         RebuildTranslationService();
 
         _dtrBarController = new DtrBarController(_config, ToggleEnabledFromDtrBar);
+        _chatContextListener = new ChatContextListener(_config, _chatContextBuffer);
         _outboundChatHook = new OutboundChatHook(
             _config,
             () => _translationService,
-            _contextBuffer,
+            _chatContextBuffer,
             _historyBuffer,
             _fileLogger,
             onInFlightChanged: count => _dtrBarController.SetInFlightCount(count));
@@ -59,7 +62,7 @@ public sealed class Plugin : IDalamudPlugin
             _config,
             SaveConfiguration,
             () => _translationService,
-            _contextBuffer,
+            _chatContextBuffer,
             _historyBuffer,
             _fileLogger);
 
@@ -67,7 +70,7 @@ public sealed class Plugin : IDalamudPlugin
 
         PluginServices.CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Opens TcheTranslate settings window."
+            HelpMessage = "Opens TcheTranslate settings. Subcommands: on, off, toggle, lang <target>, mode translate|grammar|enhance, style <name|none>, help."
         });
 
         PluginServices.PluginInterface.UiBuilder.Draw += DrawUi;
@@ -135,7 +138,80 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnCommand(string command, string args)
     {
-        _configWindow.Toggle();
+        var parsed = TcheCommandParser.Parse(args);
+        switch (parsed.Kind)
+        {
+            case TcheSubcommandKind.OpenWindow:
+                _configWindow.Toggle();
+                break;
+
+            case TcheSubcommandKind.Enable:
+                _config.Enabled = true;
+                SaveConfiguration();
+                PluginServices.ChatGui.Print("[TcheTranslate] Enabled.");
+                break;
+
+            case TcheSubcommandKind.Disable:
+                _config.Enabled = false;
+                SaveConfiguration();
+                PluginServices.ChatGui.Print("[TcheTranslate] Disabled.");
+                break;
+
+            case TcheSubcommandKind.Toggle:
+                _config.Enabled = !_config.Enabled;
+                SaveConfiguration();
+                PluginServices.ChatGui.Print($"[TcheTranslate] {(_config.Enabled ? "Enabled" : "Disabled")}.");
+                break;
+
+            case TcheSubcommandKind.SetLanguage:
+                _config.TargetLanguage = parsed.Argument;
+                SaveConfiguration();
+                PluginServices.ChatGui.Print($"[TcheTranslate] Target language set to: {parsed.Argument}");
+                break;
+
+            case TcheSubcommandKind.SetMode:
+                _config.DefaultMode = parsed.Argument switch
+                {
+                    "grammar" => ProcessingMode.GrammarFix,
+                    "enhance" => ProcessingMode.Enhance,
+                    _ => ProcessingMode.Translate
+                };
+                SaveConfiguration();
+                PluginServices.ChatGui.Print($"[TcheTranslate] Mode set to: {_config.DefaultMode}");
+                break;
+
+            case TcheSubcommandKind.SetStyle:
+                if (parsed.Argument.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+                    parsed.Argument.Equals("clear", StringComparison.OrdinalIgnoreCase) ||
+                    parsed.Argument.Equals("off", StringComparison.OrdinalIgnoreCase))
+                {
+                    _config.ActiveStylePresetName = string.Empty;
+                    SaveConfiguration();
+                    PluginServices.ChatGui.Print("[TcheTranslate] Style preset cleared.");
+                    break;
+                }
+
+                var matched = _config.StylePresets.Find(p =>
+                    p.Name.Trim().Equals(parsed.Argument, StringComparison.OrdinalIgnoreCase));
+                if (matched is null)
+                {
+                    PluginServices.ChatGui.PrintError($"[TcheTranslate] Style preset '{parsed.Argument}' not found.");
+                    break;
+                }
+
+                _config.ActiveStylePresetName = matched.Name;
+                SaveConfiguration();
+                PluginServices.ChatGui.Print($"[TcheTranslate] Active style preset set to: {matched.Name}");
+                break;
+
+            case TcheSubcommandKind.Help:
+                PluginServices.ChatGui.Print("[TcheTranslate] Commands: /tche | on | off | toggle | lang <target> | mode translate|grammar|enhance | style <name|none>");
+                break;
+
+            case TcheSubcommandKind.Invalid:
+                PluginServices.ChatGui.PrintError($"[TcheTranslate] {parsed.Error}");
+                break;
+        }
     }
 
     private void DrawUi()
@@ -156,7 +232,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _fileLogger.Info(
             "Config",
-            $"Saved (Enabled={_config.Enabled}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, FallbackEnabled={_config.EnableFallbackProvider}, Context={_config.ContextMessageCount}, Glossary={_config.Glossary.Count}, FileLogging={_config.EnableFileLogging}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
+            $"Saved (Enabled={_config.Enabled}, Mode={_config.DefaultMode}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Style={(_config.ActiveStylePresetName.Length == 0 ? "none" : _config.ActiveStylePresetName)}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, FallbackEnabled={_config.EnableFallbackProvider}, SkipTrivial={_config.SkipTrivialMessages}, AutoSplit={_config.AutoSplitLongMessages}, Context={_config.ContextMessageCount}, Styles={_config.StylePresets.Count}, Glossary={_config.Glossary.Count}, FileLogging={_config.EnableFileLogging}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
     }
 
     public void Dispose()
@@ -171,6 +247,7 @@ public sealed class Plugin : IDalamudPlugin
         _windowSystem.RemoveAllWindows();
 
         _outboundChatHook.Dispose();
+        _chatContextListener.Dispose();
         _dtrBarController.Dispose();
         _httpClient.Dispose();
         _fileLogger.Dispose();

@@ -8,12 +8,17 @@ namespace TcheTranslate.Plugin;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
 
     /// <summary>
-    /// Master switch for automatic outgoing chat translation (Player -> World).
+    /// Master switch for automatic outgoing chat processing (Player -> World).
     /// </summary>
     public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    /// Global default processing mode (Translate vs. GrammarFix "Grammarly Mode").
+    /// </summary>
+    public ProcessingMode DefaultMode { get; set; } = ProcessingMode.Translate;
 
     /// <summary>
     /// Source language name or ISO code (e.g., "Portuguese (BR)", "Auto").
@@ -26,9 +31,24 @@ public sealed class Configuration : IPluginConfiguration
     public string TargetLanguage { get; set; } = "English";
 
     /// <summary>
+    /// Active global style preset name (empty = none).
+    /// </summary>
+    public string ActiveStylePresetName { get; set; } = string.Empty;
+
+    /// <summary>
     /// Prefix to bypass translation for a single message (e.g., "!raw o/").
     /// </summary>
     public string BypassPrefix { get; set; } = "!raw ";
+
+    /// <summary>
+    /// Skips LLM calls (0 ms) for universal shorthand, laughter, emoticons, numbers, and punctuation-only messages.
+    /// </summary>
+    public bool SkipTrivialMessages { get; set; } = true;
+
+    /// <summary>
+    /// When enabled, splits long plain-text translated messages (>500 UTF-8 bytes) across multiple chat lines.
+    /// </summary>
+    public bool AutoSplitLongMessages { get; set; } = false;
 
     /// <summary>
     /// Whether to translate /em and /emote commands.
@@ -93,9 +113,9 @@ public sealed class Configuration : IPluginConfiguration
     public bool FallbackSendOriginalOnError { get; set; } = false;
 
     /// <summary>
-    /// Number of recent outbound messages per channel sent as LLM context (0 disables context).
+    /// Number of recent same-channel chat messages sent as LLM context (0 disables context, max 20).
     /// </summary>
-    public int ContextMessageCount { get; set; } = 4;
+    public int ContextMessageCount { get; set; } = 6;
 
     /// <summary>
     /// Optional additional instructions appended to the FFXIV system prompt.
@@ -103,12 +123,17 @@ public sealed class Configuration : IPluginConfiguration
     public string CustomSystemInstructions { get; set; } = string.Empty;
 
     /// <summary>
+    /// User-defined writing style / persona presets injected into the LLM system prompt.
+    /// </summary>
+    public List<StylePreset> StylePresets { get; set; } = new();
+
+    /// <summary>
     /// User-defined FFXIV glossary mappings (Term -> Preferred Translation).
     /// </summary>
     public List<GlossaryEntry> Glossary { get; set; } = new();
 
     /// <summary>
-    /// Per-channel enable/disable and optional target language overrides.
+    /// Per-channel enable/disable and optional mode/language/style overrides.
     /// </summary>
     public Dictionary<ChatChannel, ChannelRule> ChannelRules { get; set; } = new();
 
@@ -151,6 +176,16 @@ public sealed class Configuration : IPluginConfiguration
         return !ChannelRules.TryGetValue(channel, out var rule) || rule.Enabled;
     }
 
+    public ProcessingMode ResolveMode(ChatChannel channel)
+    {
+        if (ChannelRules.TryGetValue(channel, out var rule) && rule.ModeOverride.HasValue)
+        {
+            return rule.ModeOverride.Value;
+        }
+
+        return DefaultMode;
+    }
+
     public string ResolveTargetLanguage(ChatChannel channel)
     {
         if (ChannelRules.TryGetValue(channel, out var rule) &&
@@ -160,6 +195,48 @@ public sealed class Configuration : IPluginConfiguration
         }
 
         return TargetLanguage;
+    }
+
+    public string ResolveStylePresetName(ChatChannel channel)
+    {
+        if (ChannelRules.TryGetValue(channel, out var rule) &&
+            !string.IsNullOrWhiteSpace(rule.StylePresetOverride))
+        {
+            return rule.StylePresetOverride.Trim();
+        }
+
+        return ActiveStylePresetName.Trim();
+    }
+
+    public string? ResolveStyleInstructions(ChatChannel channel)
+    {
+        if (ResolveMode(channel) == ProcessingMode.GrammarFix)
+        {
+            return null;
+        }
+
+        var presetName = ResolveStylePresetName(channel);
+        return FindStylePresetInstructions(presetName);
+    }
+
+    public string? FindStylePresetInstructions(string? presetName)
+    {
+        if (string.IsNullOrWhiteSpace(presetName))
+        {
+            return null;
+        }
+
+        var trimmed = presetName.Trim();
+        foreach (var preset in StylePresets)
+        {
+            if (preset.Name.Trim().Equals(trimmed, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(preset.Instructions))
+            {
+                return preset.Instructions.Trim();
+            }
+        }
+
+        return null;
     }
 
     public Dictionary<string, string> BuildGlossaryDictionary()

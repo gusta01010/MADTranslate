@@ -46,6 +46,83 @@ public static class Utf8ChatSanitizer
     }
 
     /// <summary>
+    /// Splits a message cleanly across multiple chat entries so each chunk fits within <paramref name="maxBytes"/>
+    /// (preserving <paramref name="prefix"/> on every chunk). Prefers word boundaries before falling back to UTF-8 rune splits.
+    /// </summary>
+    public static IReadOnlyList<string> SplitForChat(
+        string prefix,
+        string body,
+        int maxBytes = MaxChatBytes,
+        bool normalizeForFfxivFont = false)
+    {
+        if (maxBytes <= 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        var cleanPrefix = SanitizeSingleLine(prefix, trim: false);
+        var cleanBody = SanitizeSingleLine(body, trim: true);
+        if (normalizeForFfxivFont)
+        {
+            cleanBody = NormalizeForFfxivFont(cleanBody);
+        }
+
+        if (string.IsNullOrEmpty(cleanBody))
+        {
+            return Array.Empty<string>();
+        }
+
+        var prefixBytes = Encoding.UTF8.GetByteCount(cleanPrefix);
+        if (prefixBytes >= maxBytes)
+        {
+            return [TruncateUtf8(cleanPrefix, maxBytes)];
+        }
+
+        var maxBodyBytes = maxBytes - prefixBytes;
+        if (Encoding.UTF8.GetByteCount(cleanBody) <= maxBodyBytes)
+        {
+            return [$"{cleanPrefix}{cleanBody}"];
+        }
+
+        var chunks = new List<string>();
+        var remaining = cleanBody.AsMemory();
+
+        while (!remaining.IsEmpty)
+        {
+            var span = remaining.Span.TrimStart();
+            if (span.IsEmpty)
+            {
+                break;
+            }
+
+            remaining = remaining[^span.Length..];
+
+            var currentStr = remaining.ToString();
+            if (Encoding.UTF8.GetByteCount(currentStr) <= maxBodyBytes)
+            {
+                chunks.Add($"{cleanPrefix}{currentStr}");
+                break;
+            }
+
+            var candidate = TruncateUtf8(currentStr, maxBodyBytes);
+            var splitIdx = candidate.LastIndexOf(' ');
+
+            if (splitIdx > 0)
+            {
+                chunks.Add($"{cleanPrefix}{candidate[..splitIdx].TrimEnd()}");
+                remaining = remaining[(splitIdx + 1)..];
+            }
+            else
+            {
+                chunks.Add($"{cleanPrefix}{candidate}");
+                remaining = remaining[candidate.Length..];
+            }
+        }
+
+        return chunks;
+    }
+
+    /// <summary>
     /// Normalizes text so characters missing from FFXIV's default AXIS font (such as Latin Extended-A/B
     /// diacritics like Esperanto ĉ/ĵ, Polish ł, Turkish ş/ğ/ı, combining marks, and typographic smart quotes)
     /// are converted to clean renderable equivalents while preserving Latin-1 (PT/ES/FR/DE) and CJK/Japanese.

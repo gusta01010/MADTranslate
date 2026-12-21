@@ -11,7 +11,7 @@ To keep the codebase clean and **unit-testable via `dotnet test` without launchi
    - References `TcheTranslate.Core`.
    - Contains only the Dalamud entry point, `UIModule.ProcessChatBoxEntry` hook, `SeString` payload bridge, `IDtrBar` toggle, and `ImGui` settings UI.
 3. **`TcheTranslate.Tests`** (`net10.0`, xUnit):
-   - Unit tests for `TcheTranslate.Core` (command parsing, 500-byte UTF-8 truncation, token masking, provider JSON payloads, failover, and LRU caching).
+   - Unit tests for `TcheTranslate.Core` (command parsing, 500-byte UTF-8 truncation & splitting, token masking, provider JSON payloads, failover, trivial-chat filtering, and prompt/context isolation).
 
 ---
 
@@ -32,18 +32,20 @@ ffxiv-translation-project/
 │   │   ├── TcheTranslate.Core.csproj
 │   │   ├── Models/
 │   │   │   ├── ChatChannel.cs                 # Supported outbound chat channels
-│   │   │   ├── TranslationModels.cs           # TranslationRequest & TranslationResult records
-│   │   │   └── ChannelAndHistoryModels.cs     # ChannelRule, GlossaryEntry, TranslationHistoryBuffer
+│   │   │   ├── TranslationModels.cs           # ProcessingMode, TranslationRequest & Result
+│   │   │   └── ChannelAndHistoryModels.cs     # ChannelRule, StylePreset, GlossaryEntry, HistoryBuffer
 │   │   ├── Parsing/
 │   │   │   ├── OutboundCommandParser.cs       # Parses /p, /fc, /t Name@World, bypass prefix
-│   │   │   └── Utf8ChatSanitizer.cs           # Strips control chars & enforces 500-byte limit
+│   │   │   ├── TcheCommandParser.cs           # Parses /tche quick subcommands
+│   │   │   ├── TrivialChatFilter.cs           # Instant 0 ms skip for shorthand/laughter/emoticons
+│   │   │   └── Utf8ChatSanitizer.cs           # Font normalization, 500B ceiling & SplitForChat
 │   │   ├── Tokens/
 │   │   │   └── TextMacroMasker.cs             # Protects <t>, <pos>, <flag>, <se.1>, <recast.*>
 │   │   ├── Logging/
 │   │   │   └── DailyFileLogger.cs             # Thread-safe daily rolling log + retention & redaction
 │   │   ├── Context/
-│   │   │   ├── OutboundContextBuffer.cs       # Rolling per-channel outbound history for LLMs
-│   │   │   └── GlossaryPromptBuilder.cs       # Builds FFXIV-aware system prompts + glossary
+│   │   │   ├── ChannelChatContextBuffer.cs    # Read-only in-memory per-channel context (0-20 msgs)
+│   │   │   └── GlossaryPromptBuilder.cs       # Builds prompts for Translate, GrammarFix & Enhance
 │   │   ├── Providers/
 │   │   │   ├── ILlmTranslationProvider.cs
 │   │   │   ├── OpenAiCompatibleOptions.cs
@@ -62,6 +64,7 @@ ffxiv-translation-project/
 │       │   ├── OutboundChatHook.cs            # Hooks ExecuteCommandInner & ProcessChatBoxEntry
 │       │   ├── ActiveChannelResolver.cs       # Maps RaptureShellModule.ChatType -> ChatChannel
 │       │   ├── ChatLinkSnapshot.cs            # Captures/restores AgentChatLog link state (<item>, etc.)
+│       │   ├── ChatContextListener.cs         # Read-only IChatGui.ChatMessage buffer per channel
 │       │   └── SeStringMasker.cs              # Preserves clickable links & Auto-Translate payloads
 │       └── UI/
 │           ├── DtrBarController.cs            # Server Info Bar quick toggle [TcheTL: EN / OFF / ...]
@@ -72,14 +75,16 @@ ffxiv-translation-project/
         ├── TcheTranslate.Tests.csproj
         ├── TranslationModelsTests.cs
         ├── Context/
-        │   ├── GlossaryPromptBuilderTests.cs
-        │   └── OutboundContextBufferTests.cs
+        │   ├── ChannelChatContextBufferTests.cs
+        │   └── GlossaryPromptBuilderTests.cs
         ├── Logging/
         │   └── DailyFileLoggerTests.cs
         ├── Models/
         │   └── TranslationHistoryBufferTests.cs
         ├── Parsing/
         │   ├── OutboundCommandParserTests.cs
+        │   ├── TcheCommandParserTests.cs
+        │   ├── TrivialChatFilterTests.cs
         │   └── Utf8ChatSanitizerTests.cs
         ├── Providers/
         │   └── OpenAiCompatibleProviderTests.cs

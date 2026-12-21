@@ -106,6 +106,103 @@ public sealed class OpenAiCompatibleProviderTests
     }
 
     [Fact]
+    public async Task TranslateAsync_GrammarFixMode_SendsGrammarPromptAndStyleInstructions()
+    {
+        string? capturedBody = null;
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "role": "assistant",
+                        "content": "i don't wanna wipe again lol"
+                      }
+                    }
+                  ]
+                }
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model"));
+
+        var result = await provider.TranslateAsync(new TranslationRequest(
+            Text: "i dont wana wipe agian lol",
+            SourceLanguage: "Auto",
+            TargetLanguage: "Japanese",
+            Channel: ChatChannel.Party,
+            Mode: ProcessingMode.GrammarFix,
+            StyleInstructions: "Sound super chill."));
+
+        Assert.True(result.Success);
+        Assert.Equal("i don't wanna wipe again lol", result.TranslatedText);
+
+        Assert.NotNull(capturedBody);
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var messages = doc.RootElement.GetProperty("messages");
+        Assert.Contains("SAME language", messages[0].GetProperty("content").GetString());
+        Assert.DoesNotContain("Sound super chill.", messages[0].GetProperty("content").GetString());
+        Assert.Contains("Correct the spelling", messages[1].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task TranslateAsync_EnhanceMode_SendsStyleInstructionsAndSameChannelContext()
+    {
+        string? capturedBody = null;
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "role": "assistant",
+                        "content": "Pray, might we seek a stalwart tank for P12S?"
+                      }
+                    }
+                  ]
+                }
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model"));
+
+        var result = await provider.TranslateAsync(new TranslationRequest(
+            Text: "need tank p12s",
+            SourceLanguage: "Auto",
+            TargetLanguage: "Japanese",
+            Channel: ChatChannel.Party,
+            RecentContext: ["Alice: Who do we still need?"],
+            Mode: ProcessingMode.Enhance,
+            StyleInstructions: "Use refined Eorzean prose."));
+
+        Assert.True(result.Success);
+        Assert.NotNull(capturedBody);
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var messages = doc.RootElement.GetProperty("messages");
+        Assert.Contains("Use refined Eorzean prose.", messages[0].GetProperty("content").GetString());
+        Assert.Contains("Alice: Who do we still need?", messages[1].GetProperty("content").GetString());
+        Assert.Contains("Rewrite and polish", messages[2].GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task TranslateAsync_ReturnsFailure_OnHttp429()
     {
         var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(

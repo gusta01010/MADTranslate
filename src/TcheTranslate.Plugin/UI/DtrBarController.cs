@@ -2,13 +2,14 @@ using System;
 using Dalamud.Game.Gui.Dtr;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
+using TcheTranslate.Core.Models;
 using TcheTranslate.Plugin.Services;
 
 namespace TcheTranslate.Plugin.UI;
 
 /// <summary>
 /// Manages the Server Info Bar (DtrBar) quick-status & toggle badge so the player
-/// always knows whether outgoing auto-translation is active.
+/// always knows whether outgoing auto-translation or grammar mode is active.
 /// </summary>
 public sealed class DtrBarController : IDisposable
 {
@@ -55,6 +56,14 @@ public sealed class DtrBarController : IDisposable
         {
             label = _inFlightCount == 1 ? "TcheTL: ..." : $"TcheTL: ... ({_inFlightCount})";
         }
+        else if (_config.DefaultMode == ProcessingMode.GrammarFix)
+        {
+            label = "TcheTL: GRAM";
+        }
+        else if (_config.DefaultMode == ProcessingMode.Enhance)
+        {
+            label = "TcheTL: ENH";
+        }
         else
         {
             var targetShort = AbbreviateLanguage(_config.TargetLanguage);
@@ -63,10 +72,17 @@ public sealed class DtrBarController : IDisposable
 
         _entry.Text = new SeString(new TextPayload(label));
 
-        var statusLine = _config.Enabled
-            ? $"Active ({_config.SourceLanguage} -> {_config.TargetLanguage})"
-            : "Disabled";
-        var tooltipText = $"TcheTranslate: {statusLine}\nModel: {_config.Model}\nClick to toggle ON/OFF | Use /tche for settings";
+        var modeLine = _config.DefaultMode switch
+        {
+            ProcessingMode.GrammarFix => "Grammar Fix (same language, no style rewrite)",
+            ProcessingMode.Enhance => "Enhance (same language + style preset)",
+            _ => $"Translate ({_config.SourceLanguage} -> {_config.TargetLanguage})"
+        };
+        var statusLine = _config.Enabled ? $"Active — {modeLine}" : "Disabled";
+        var styleLine = _config.DefaultMode == ProcessingMode.GrammarFix || string.IsNullOrWhiteSpace(_config.ActiveStylePresetName)
+            ? string.Empty
+            : $"\nStyle: {_config.ActiveStylePresetName}";
+        var tooltipText = $"TcheTranslate: {statusLine}{styleLine}\nModel: {_config.Model}\nClick to toggle ON/OFF | Use /tche help for commands";
         _entry.Tooltip = new SeString(new TextPayload(tooltipText));
     }
 

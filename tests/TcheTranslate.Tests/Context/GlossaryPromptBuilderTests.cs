@@ -1,4 +1,5 @@
 using TcheTranslate.Core.Context;
+using TcheTranslate.Core.Models;
 using Xunit;
 
 namespace TcheTranslate.Tests.Context;
@@ -6,7 +7,7 @@ namespace TcheTranslate.Tests.Context;
 public sealed class GlossaryPromptBuilderTests
 {
     [Fact]
-    public void BuildSystemPrompt_IncludesAntiEchoCasingGlossaryAndCustomInstructions()
+    public void BuildSystemPrompt_TranslateMode_IncludesAntiEchoCasingStyleAndGlossary()
     {
         var builder = new GlossaryPromptBuilder();
         var prompt = builder.BuildSystemPrompt(
@@ -17,12 +18,15 @@ public sealed class GlossaryPromptBuilderTests
                 ["puxa tudo"] = "pull wall-to-wall",
                 ["TB"] = "tankbuster"
             },
-            customInstructions: "Keep a casual, friendly raid tone.");
+            customInstructions: "Keep a casual, friendly raid tone.",
+            mode: ProcessingMode.Translate,
+            styleInstructions: "Be concise and upbeat.");
 
         Assert.Contains("whatever language the player writes", prompt);
         Assert.Contains("into English", prompt);
         Assert.Contains("Do NOT repeat or echo", prompt);
         Assert.Contains("capitalization and energy", prompt);
+        Assert.Contains("Be concise and upbeat.", prompt);
         Assert.Contains("\"puxa tudo\" -> \"pull wall-to-wall\"", prompt);
         Assert.Contains("\"TB\" -> \"tankbuster\"", prompt);
         Assert.Contains("Keep a casual, friendly raid tone.", prompt);
@@ -30,12 +34,61 @@ public sealed class GlossaryPromptBuilderTests
     }
 
     [Fact]
-    public void BuildUserPrompt_FramesMessageWithTargetLanguageAndDelimiters()
+    public void BuildSystemPrompt_GrammarFixMode_IgnoresStylePresetAndFixesWordOrder()
     {
         var builder = new GlossaryPromptBuilder();
-        var userPrompt = builder.BuildUserPrompt("mas nao quero issoooo >.<", "Japanese");
+        var prompt = builder.BuildSystemPrompt(
+            sourceLanguage: "Auto",
+            targetLanguage: "Japanese",
+            mode: ProcessingMode.GrammarFix,
+            styleInstructions: "Speak like a pirate captain!");
 
-        Assert.Contains("into Japanese", userPrompt);
-        Assert.Contains("<<<mas nao quero issoooo >.<>>>", userPrompt);
+        Assert.Contains("proofreader and grammar corrector", prompt);
+        Assert.Contains("SAME language as the input", prompt);
+        Assert.Contains("Do NOT translate", prompt);
+        Assert.Contains("scrambled word order", prompt);
+        Assert.Contains("ohw are you", prompt);
+        Assert.DoesNotContain("pirate captain", prompt);
+        Assert.DoesNotContain("into Japanese", prompt);
+    }
+
+    [Fact]
+    public void BuildSystemPrompt_EnhanceMode_AppliesStylePresetAndStaysSameLanguage()
+    {
+        var builder = new GlossaryPromptBuilder();
+        var prompt = builder.BuildSystemPrompt(
+            sourceLanguage: "Portuguese (BR)",
+            targetLanguage: "Japanese",
+            mode: ProcessingMode.Enhance,
+            styleInstructions: "Speak in refined archaic Eorzean prose.");
+
+        Assert.Contains("style editor", prompt);
+        Assert.Contains("EXACT same language", prompt);
+        Assert.Contains("NEVER translate the input to English", prompt);
+        Assert.Contains("strictly Portuguese (BR)", prompt);
+        Assert.Contains("do NOT switch to English", prompt);
+        Assert.Contains("Speak in refined archaic Eorzean prose.", prompt);
+        Assert.Contains("Do NOT invent new facts", prompt);
+        Assert.Contains("bora logo que to sem tempo", prompt);
+        Assert.DoesNotContain("into Japanese", prompt);
+    }
+
+    [Fact]
+    public void BuildUserPrompt_FramesMessageAccordingToMode()
+    {
+        var builder = new GlossaryPromptBuilder();
+
+        var translatePrompt = builder.BuildUserPrompt("mas nao quero issoooo >.<", "Japanese", ProcessingMode.Translate);
+        Assert.Contains("into Japanese", translatePrompt);
+        Assert.Contains("<<<mas nao quero issoooo >.<>>>", translatePrompt);
+
+        var grammarPrompt = builder.BuildUserPrompt("i dont wanna go tehre rn", "Japanese", ProcessingMode.GrammarFix);
+        Assert.Contains("SAME language", grammarPrompt);
+        Assert.Contains("<<<i dont wanna go tehre rn>>>", grammarPrompt);
+
+        var enhancePrompt = builder.BuildUserPrompt("lf tank p12s", "Japanese", ProcessingMode.Enhance);
+        Assert.Contains("Rewrite and polish", enhancePrompt);
+        Assert.Contains("do NOT translate to English", enhancePrompt);
+        Assert.Contains("<<<lf tank p12s>>>", enhancePrompt);
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -57,7 +58,7 @@ public sealed class OutboundChatHook : IDisposable
 
     private readonly Configuration _config;
     private readonly Func<TranslationService> _getTranslationService;
-    private readonly OutboundContextBuffer _contextBuffer;
+    private readonly ChannelChatContextBuffer _chatContextBuffer;
     private readonly TranslationHistoryBuffer _historyBuffer;
     private readonly DailyFileLogger? _fileLogger;
     private readonly Action<int>? _onInFlightChanged;
@@ -76,14 +77,14 @@ public sealed class OutboundChatHook : IDisposable
     public unsafe OutboundChatHook(
         Configuration config,
         Func<TranslationService> getTranslationService,
-        OutboundContextBuffer contextBuffer,
+        ChannelChatContextBuffer chatContextBuffer,
         TranslationHistoryBuffer historyBuffer,
         DailyFileLogger? fileLogger = null,
         Action<int>? onInFlightChanged = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _getTranslationService = getTranslationService ?? throw new ArgumentNullException(nameof(getTranslationService));
-        _contextBuffer = contextBuffer ?? throw new ArgumentNullException(nameof(contextBuffer));
+        _chatContextBuffer = chatContextBuffer ?? throw new ArgumentNullException(nameof(chatContextBuffer));
         _historyBuffer = historyBuffer ?? throw new ArgumentNullException(nameof(historyBuffer));
         _fileLogger = fileLogger;
         _onInFlightChanged = onInFlightChanged;
@@ -228,11 +229,22 @@ public sealed class OutboundChatHook : IDisposable
                     return false;
                 }
 
-                // Mask text macros (<t>, <pos>, <se.1>, etc.) using indices after any SeString payloads
+                // Mask text macros (<t>, <pos>, <se.1>, <item>, etc.) using indices after any SeString payloads
                 var macroMask = _macroMasker.Mask(parsed.Body, startIndex: seMask.PayloadGroups.Count);
                 if (!macroMask.HasTranslatableText)
                 {
                     _fileLogger?.Debug("Outbound", $"Message on {effectiveChannel} contains only macros/links; passing through.");
+                    return false;
+                }
+
+                // Instant 0 ms pass-through for trivial chat (shorthand, laughter, emoticons, numbers, punctuation)
+                // Bypassed in Enhance mode so even short greetings like "hi" get rewritten in the active persona.
+                var effectiveMode = _config.ResolveMode(effectiveChannel);
+                if (_config.SkipTrivialMessages &&
+                    effectiveMode != ProcessingMode.Enhance &&
+                    TrivialChatFilter.IsTrivial(macroMask.MaskedText))
+                {
+                    _fileLogger?.Debug("Outbound", $"Message on {effectiveChannel} is trivial; passing through.");
                     return false;
                 }
 
@@ -278,9 +290,20 @@ public sealed class OutboundChatHook : IDisposable
         try
         {
             var service = _getTranslationService();
+            var mode = _config.ResolveMode(effectiveChannel);
             var targetLanguage = _config.ResolveTargetLanguage(effectiveChannel);
-            var recentContext = _config.ContextMessageCount > 0
-                ? _contextBuffer.GetRecent(effectiveChannel, _config.ContextMessageCount)
+            var styleName = mode == ProcessingMode.GrammarFix
+                ? string.Empty
+                : _config.ResolveStylePresetName(effectiveChannel);
+            var styleInstructions = mode == ProcessingMode.GrammarFix
+                ? null
+                : _config.FindStylePresetInstructions(styleName);
+
+            // Use real read-only same-channel chat history for Translate and Enhance (0-20 messages).
+            // GrammarFix omits chat history so it stays strictly faithful to the player's own sentence.
+            var contextChannel = effectiveChannel == ChatChannel.Reply ? ChatChannel.Tell : effectiveChannel;
+            var recentContext = mode != ProcessingMode.GrammarFix && _config.ContextMessageCount > 0
+                ? _chatContextBuffer.GetRecent(contextChannel, _config.ContextMessageCount)
                 : null;
 
             var request = new TranslationRequest(
@@ -288,7 +311,9 @@ public sealed class OutboundChatHook : IDisposable
                 SourceLanguage: _config.SourceLanguage,
                 TargetLanguage: targetLanguage,
                 Channel: effectiveChannel,
-                RecentContext: recentContext);
+                RecentContext: recentContext,
+                Mode: mode,
+                StyleInstructions: styleInstructions);
 
             var result = await service.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
             if (_disposed || cancellationToken.IsCancellationRequested)
@@ -300,7 +325,7 @@ public sealed class OutboundChatHook : IDisposable
             {
                 _fileLogger?.Info(
                     "Outbound",
-                    $"Discarded late translation ({effectiveChannel}, {result.LatencyMs}ms) because auto-translation was disabled while in-flight.");
+                    $"Discarded late result ({effectiveChannel}, {mode}, {result.LatencyMs}ms) because plugin was disabled while in-flight.");
                 return;
             }
 
@@ -310,22 +335,61 @@ public sealed class OutboundChatHook : IDisposable
                 var displayTranslated = _config.NormalizeForFfxivFont
                     ? Utf8ChatSanitizer.NormalizeForFfxivFont(restoredMacros)
                     : restoredMacros;
-                var encodedBytes = _seStringMasker.RestoreToEncodedBytes(
-                    parsed.CommandPrefix,
-                    displayTranslated,
-                    seMask,
-                    normalizeForFfxivFont: false);
-                if (encodedBytes.Length == 0)
+
+                IReadOnlyList<byte[]> encodedChunks;
+                if (_config.AutoSplitLongMessages && !seMask.HasBinaryPayloads)
                 {
-                    return;
+                    var textChunks = Utf8ChatSanitizer.SplitForChat(
+                        parsed.CommandPrefix,
+                        displayTranslated,
+                        normalizeForFfxivFont: false);
+                    if (textChunks.Count == 0)
+                    {
+                        return;
+                    }
+
+                    var list = new List<byte[]>(textChunks.Count);
+                    foreach (var chunk in textChunks)
+                    {
+                        list.Add(Encoding.UTF8.GetBytes(chunk));
+                    }
+                    encodedChunks = list;
+                }
+                else
+                {
+                    var encodedBytes = _seStringMasker.RestoreToEncodedBytes(
+                        parsed.CommandPrefix,
+                        displayTranslated,
+                        seMask,
+                        normalizeForFfxivFont: false);
+                    if (encodedBytes.Length == 0)
+                    {
+                        return;
+                    }
+
+                    encodedChunks = [encodedBytes];
+                }
+
+                var totalOutputBytes = 0;
+                foreach (var c in encodedChunks)
+                {
+                    totalOutputBytes += c.Length;
                 }
 
                 var inputBytes = Encoding.UTF8.GetByteCount(parsed.Body);
                 var sourceLabel = $"{result.LatencyMs}ms";
+                var modeLabel = mode switch
+                {
+                    ProcessingMode.GrammarFix => "GRAM",
+                    ProcessingMode.Enhance => "ENH",
+                    _ => $"->{targetLanguage}"
+                };
+                var styleTag = string.IsNullOrWhiteSpace(styleName) ? string.Empty : $", style={styleName}";
+                var ctxTag = recentContext is { Count: > 0 } ? $", ctx={recentContext.Count}" : string.Empty;
+                var chunksTag = encodedChunks.Count > 1 ? $", chunks={encodedChunks.Count}" : string.Empty;
                 var readableOriginal = _seStringMasker.FormatReadableText(parsed.Body, seMask);
                 var readableTranslated = _seStringMasker.FormatReadableText(displayTranslated, seMask);
 
-                _contextBuffer.Add(effectiveChannel, macroMask.MaskedText, result.TranslatedText);
                 _historyBuffer.Add(new TranslationHistoryEntry(
                     Timestamp: DateTimeOffset.Now,
                     Channel: effectiveChannel,
@@ -334,13 +398,14 @@ public sealed class OutboundChatHook : IDisposable
                     TranslatedText: readableTranslated,
                     ProviderId: result.ProviderId,
                     LatencyMs: result.LatencyMs,
-                    Success: true));
+                    Success: true,
+                    Mode: mode));
 
                 _fileLogger?.Info(
                     "Outbound",
                     _config.LogMessageContents
-                        ? $"Translated via {origin} ({effectiveChannel}, ->{targetLanguage}, {result.ProviderId}, {sourceLabel}, {inputBytes}B->{encodedBytes.Length}B, macros={macroMask.Tokens.Count}, payloads={seMask.PayloadGroups.Count}): \"{readableOriginal}\" -> \"{readableTranslated}\""
-                        : $"Translated via {origin} ({effectiveChannel}, ->{targetLanguage}, {result.ProviderId}, {sourceLabel}, {inputBytes}B->{encodedBytes.Length}B, macros={macroMask.Tokens.Count}, payloads={seMask.PayloadGroups.Count}).");
+                        ? $"Processed via {origin} ({effectiveChannel}, {modeLabel}{styleTag}{ctxTag}, {result.ProviderId}, {sourceLabel}, {inputBytes}B->{totalOutputBytes}B{chunksTag}, macros={macroMask.Tokens.Count}, payloads={seMask.PayloadGroups.Count}): \"{readableOriginal}\" -> \"{readableTranslated}\""
+                        : $"Processed via {origin} ({effectiveChannel}, {modeLabel}{styleTag}{ctxTag}, {result.ProviderId}, {sourceLabel}, {inputBytes}B->{totalOutputBytes}B{chunksTag}, macros={macroMask.Tokens.Count}, payloads={seMask.PayloadGroups.Count}).");
 
                 await PluginServices.Framework.RunOnFrameworkThread(() =>
                 {
@@ -349,12 +414,25 @@ public sealed class OutboundChatHook : IDisposable
                         return;
                     }
 
-                    linkSnapshot?.Restore();
-                    SendEncodedToGame(encodedBytes, origin, a4, saveToHistory);
+                    for (var i = 0; i < encodedChunks.Count; i++)
+                    {
+                        if (i == 0)
+                        {
+                            linkSnapshot?.Restore();
+                        }
+
+                        SendEncodedToGame(encodedChunks[i], origin, a4, saveToHistory);
+                    }
 
                     if (_config.ShowLocalPreview)
                     {
-                        PluginServices.ChatGui.Print($"[TcheTranslate | {sourceLabel}] {readableOriginal} -> {readableTranslated}");
+                        var prefixTag = mode switch
+                        {
+                            ProcessingMode.GrammarFix => "TcheTranslate | GRAM",
+                            ProcessingMode.Enhance => "TcheTranslate | ENH",
+                            _ => "TcheTranslate"
+                        };
+                        PluginServices.ChatGui.Print($"[{prefixTag} | {sourceLabel}] {readableOriginal} -> {readableTranslated}");
                     }
                 }).ConfigureAwait(false);
 
@@ -371,7 +449,8 @@ public sealed class OutboundChatHook : IDisposable
                 ProviderId: result.ProviderId,
                 LatencyMs: result.LatencyMs,
                 Success: false,
-                ErrorMessage: error));
+                ErrorMessage: error,
+                Mode: mode));
 
             PluginServices.Log.Warning("TcheTranslate failed ({Provider}): {Error}", result.ProviderId, error);
             _fileLogger?.Warn(

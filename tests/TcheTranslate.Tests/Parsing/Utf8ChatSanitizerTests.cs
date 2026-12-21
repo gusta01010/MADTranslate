@@ -74,4 +74,28 @@ public sealed class Utf8ChatSanitizerTests
 
         Assert.Equal("/s kie acetis tiun vestajon...", result);
     }
+
+    [Fact]
+    public void SplitForChat_SplitsOnWordBoundariesAndPreservesPrefix()
+    {
+        var chunks = Utf8ChatSanitizer.SplitForChat("/p ", "one two three four five six", maxBytes: 15);
+
+        Assert.True(chunks.Count >= 2);
+        foreach (var chunk in chunks)
+        {
+            Assert.StartsWith("/p ", chunk);
+            Assert.True(Encoding.UTF8.GetByteCount(chunk) <= 15);
+        }
+
+        var rejoined = string.Join(' ', chunks.Select(c => c[3..]));
+        Assert.Equal("one two three four five six", rejoined);
+    }
+
+    [Fact]
+    public void SplitForChat_FallsBackToRuneBoundaries_ForLongSingleToken()
+    {
+        var chunks = Utf8ChatSanitizer.SplitForChat("", "あいうえお", maxBytes: 6);
+
+        Assert.Equal(["あい", "うえ", "お"], chunks);
+    }
 }

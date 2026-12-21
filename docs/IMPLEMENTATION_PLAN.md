@@ -73,9 +73,9 @@ Each phase produces a testable milestone so core logic is verified before hookin
 - [x] Implement `ChatLinkSnapshot` in `Plugin/Game/` capturing/restoring transient `AgentChatLog` link state (`LinkedItem`, `LinkedItemName`, `ContextItemId`, `LinkedQuestId`, `ContextStatusId`, `LinkedPartyFinderId`) across async translation so linked `<item>`/`<quest>`/`<status>`/`<pf>` stay clickable on re-injection.
 - [x] **Unit Test Verification**:
   - `61/61` xUnit tests pass (`202 ms`), covering `TextMacroMasker` (including `<item>` linking, chaining/reordering/dropped-token recovery), `OutboundContextBuffer` channel isolation, `GlossaryPromptBuilder` (anti-echo, casing/energy, framed user prompt), `TranslationHistoryBuffer`, `TranslationService` failover/no-op, and `NormalizeForFfxivFont` (Esperanto/Polish/Turkish/NFD/Japanese).
-- [ ] **In-Game Verification** *(almost complete — verified in `tchetranslate-2026-12-21.log`)*:
-  - [x] Verified live outbound translations (`9/9` OK, `869ms` connection test), macro-only instant pass-through (`01:50:17`), text macro masking (`macros=1` at `01:50:32` & `01:51:23`), slash command pass-through (`01:52:22`), and `AutoTranslatePayload` detection + instant pass-through (`01:54:24`, `sePayloads=1 (AutoTranslatePayload)`).
-  - [ ] Optional final check: send a **mixed** message containing text + an Auto-Translate phrase or clickable linked item (confirming `payloads=1` after translation and link stays clickable).
+- [x] **In-Game Verification** *(verified in `tchetranslate-2026-12-21.log`)*:
+  - Verified live outbound translations (`869ms` connection test), macro-only instant pass-through (`<pos>`, `<item>`), text macro masking (`macros=1`), `AutoTranslatePayload` detection + instant pass-through (`sePayloads=1`), and `ChatLinkSnapshot` item capture (`itemId=8914`, `itemId=8916`).
+  - Verified `Enhance` Portuguese language lock with English style presets active (`"Ah, saudações, meu bom amigo!"`, `"Ah, vejo que se encontra em Empyreum, meu caro."`) and `TrivialChatFilter` bypass in `Enhance` mode (`"hi"`).
 
 ---
 
@@ -96,16 +96,35 @@ Each phase produces a testable milestone so core logic is verified before hookin
 
 ---
 
-## Phase 5.5: Writing Modes, Style Presets & Quality-of-Life (Planned)
+## Phase 5.5: Writing Modes, Style Presets & Quality-of-Life
 **Goal**: Go beyond translation by making `TcheTranslate` a flexible, player-controlled writing assistant for FFXIV chat.
 
 - [x] **Prompt Casing & Energy Preservation** (anti-echo rule, elongated words/slang, ALL-CAPS vs. lowercase, exact emoticon preservation, and framed `<<<...>>>` user prompt).
-- [x] **Removed Unused LRU Cache**: Dropped `MemoryLruCache` / `ITranslationCache` after outgoing logs showed `0` hits in `20` live messages, keeping the pipeline simple and always aligned with the active prompt, glossary, and model. Full macro/font normalization stays enabled inside **Test Translation**.
-- [ ] **Grammar Fix Only ("Grammarly Mode")**: Switchable mode (`Translate` vs. `GrammarFix`) globally or per channel — fixes typos, spelling, and grammar in the same language while keeping tone and slang natural.
-- [ ] **Custom Style Presets (Personas)**: User-created named presets injected into the system prompt (e.g., *Casual Gamer*, *Raid Callout*, *Polite / Formal JP*, *RP Persona*), assignable globally or per channel.
-- [ ] **Quick Chat Subcommands**: `/tche on`, `/tche off`, `/tche toggle`, `/tche lang <target>`, `/tche mode translate|grammar`, `/tche style <name>`.
-- [ ] **Trivial-Chat Instant Pass-Through**: Skip LLM calls (`0 ms`) for universal shorthand/emoticons (`o/`, `gg`, `tyfp`, `lol`, `???`, `rdy`).
-- [ ] **Optional Auto-Split (>500 bytes)**: Split long translated messages cleanly across 2 chat lines instead of truncating.
+- [x] **Removed Unused LRU Cache**: Dropped `MemoryLruCache` / `ITranslationCache` after outgoing logs showed `0` hits in `20` live messages, keeping the pipeline simple and always aligned with the active prompt, glossary, and model. Full macro/font normalization stays enabled inside **Test Request**.
+- [x] **Grammar Fix Only ("Grammarly Mode")**: Switchable `ProcessingMode` (`Translate` vs. `GrammarFix`) globally or per channel — hides unused language fields in UI, fixes transposed typos, missing accents, prepositions, punctuation, and scrambled word order in the same language (with few-shot prompt examples) while keeping casing/energy and macros intact.
+- [x] **Custom Style Presets (Personas)**: User-created named `StylePreset` entries injected into the system prompt (with one-click **Load Default Presets**: *Casual Gamer*, *Raid Callout*, *Polite / Formal*, *Archaic RP*), assignable globally or per channel.
+- [x] **Quick Chat Subcommands**: `TcheCommandParser` supporting `/tche`, `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar`, `style <name|none>`, and `help`.
+- [x] **Trivial-Chat Instant Pass-Through**: `TrivialChatFilter` skips LLM calls (`0 ms`) for universal shorthand (`o/`, `gg`, `tyfp`, `lol`, `ok`, `brb`, `rdy`), laughter (`kkkkk`, `hahaha`), emoticons (`:d`, `o.o`, `>.<`, `^^`), numbers, and punctuation.
+- [x] **Optional Auto-Split (>500 bytes)**: `Utf8ChatSanitizer.SplitForChat` splits long plain-text messages across multiple chat lines on word boundaries (with Unicode `Rune` fallback), preserving command prefixes on every chunk.
+- [x] **Unit Test Verification**: `112/112` xUnit tests pass (`425 ms`), including `TrivialChatFilterTests`, `TcheCommandParserTests`, `GrammarFix`/style prompt tests, mode-isolated `OutboundContextBuffer`, `SplitForChat`, and `OpenAiCompatibleProvider` wire verification.
+
+---
+
+## Phase 5.6: Conversational Context & Enhance Mode
+**Goal**: Give the LLM real same-channel conversational awareness (`0–20` messages) and cleanly separate *pure grammar fixes* from *style rewriting*.
+
+- [x] **Read-Only Same-Channel Chat Context (`0–20` messages)**:
+  - [x] Added `ChatContextListener` in `Plugin/Game/` subscribing read-only to Dalamud 15 `IChatGui.ChatMessage(IHandleableChatMessage)` (`OriginalSender` / `OriginalMessage` via `ExtractText()`, zero inbound translation, zero chat printing, zero disk logging).
+  - [x] Replaced `OutboundContextBuffer` with `ChannelChatContextBuffer` (`maxPerChannel = 20`) keeping strict per-`ChatChannel` isolation (`Say`, `Party`, `FreeCompany`, `Alliance`, `Shout`, `Yell`, `Tell`, `Linkshell1–8`, `CWLS1–8`, `NoviceNetwork`; `/r` reads `Tell` context) plus live `Buffered:` counter in **Prompt & Styles**.
+  - [x] Expanded **Prompt & Styles** context slider to **`0–20`** (skipping listener buffering when `0`).
+- [x] **Clean 3-Mode `ProcessingMode` Separation** *(intentionally skipped a bloated 4th `Expand` mode — players can use `Enhance` + a custom Style Preset instead)*:
+  - [x] **`Translate`**: Change language (+ optional Style Preset + same-channel context).
+  - [x] **`GrammarFix`**: Pure typo, accent, preposition & word-order fix in the same language (**ignores** Style Presets and chat history so it stays strictly faithful).
+  - [x] **`Enhance`**: Same-language rewrite/polish using the active **Style Preset** + same-channel context (never invents facts), with explicit input-language lock + multilingual PT/EN few-shot examples so English style presets never force English output.
+  - [x] Extended `TcheCommandParser` (`/tche mode translate|grammar|enhance`), `DtrBarController` (`TcheTL: ENH`), and **General** / **Channels** / **Prompt & Styles** / **History & Logs** UI tabs.
+- [x] **Unit Test Verification**: `117/117` xUnit tests pass (`229 ms`), covering `ChannelChatContextBuffer` (`0–20` cap, per-channel isolation, `GetSummary`), `GrammarFix` ignoring Style Presets, `Enhance` language-lock & applying Style Presets/context, and `/tche mode enhance`.
+- [ ] **In-Game Verification**:
+  - Reply in `/party` referencing a teammate's prior question with `0–20` context active and confirm zero cross-channel leak into `/say` or `/linkshell`; verify `/tche mode enhance` stays in Portuguese/Japanese with English style presets active.
 
 ---
 

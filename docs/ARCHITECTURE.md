@@ -8,7 +8,7 @@ This plugin provides **automatic, outgoing-only (Player → World), real-time ch
 > The player types naturally in their native language in the standard FFXIV chat box → the plugin intercepts the submission before it reaches the server → translates it asynchronously via an LLM → automatically sends the translated message into the game chat.
 
 ### Design Goals
-1. **Outgoing-Only Focus (Player → World)**: Zero incoming chat hooking, zero chat-log clutter, zero overlay windows required. All engineering effort focuses on fast, reliable outbound interception and natural FFXIV-aware LLM translation.
+1. **Outgoing-Only Output (Player → World)**: Zero inbound chat translation, zero chat-log clutter, zero overlay windows required. An optional, strictly **read-only** `IChatGui.ChatMessage` listener (`ChatContextListener`) is used solely to populate an in-memory per-channel context buffer (`0–20` messages) so outgoing `Translate` and `Enhance` calls understand the active conversation — zero inbound translation, printing, or disk logging.
 2. **Zero Frame Drops**: All LLM HTTP calls run strictly off the main game thread (`Task.Run` / `HttpClient`). Native game calls (`UIModule.ProcessChatBoxEntry`, `ShellCommandModule.ExecuteCommandInner`, `IChatGui.PrintError`) are marshaled back onto the main thread via `IFramework.RunOnFrameworkThread`.
 3. **Protocol & Payload Integrity**: Preserve FFXIV slash commands (`/p`, `/fc`, `/t Name@World`, `/s`, `/sh`, `/a`, `/l1`–`/l8`, `/cwl1`–`/cwl8`), text macros (`<t>`, `<pos>`, `<flag>`, `<se.1>`), and `SeString` payloads (Auto-Translate, Item links, Map links) so the LLM never corrupts in-game tokens.
 4. **LLM-First Translation with Failover**: Support OpenAI / OpenAI-compatible endpoints (OpenAI, Groq, OpenRouter, DeepSeek, LM Studio) and local **Ollama**, with optional primary → fallback provider failover (inspired by EchoXIV).
@@ -49,42 +49,52 @@ Analyzing **EchoXIV** (`ssalazar217` / `SteSE`, a Dalamud chat translation plugi
 ```mermaid
 flowchart TB
     subgraph FFXIV["FFXIV Game Process (Main Thread)"]
-        ChatBox["Chat Input Box\n(UIModule.ProcessChatBoxEntry)"]
+        ChatBox["Chat Input Box\n(ExecuteCommandInner /\nProcessChatBoxEntry)"]
+        ChatFeed["Chat Log Event\n(IChatGui.ChatMessage\nRead-Only)"]
         DtrBar["Server Info Bar\n(IDtrBar Quick Toggle)"]
         ImGuiUI["ImGui Settings Window\n(Dalamud.Bindings.ImGui)"]
         EchoErr["Local Feedback\n(IChatGui.PrintError / Echo)"]
     end
 
-    subgraph Interception["Outbound Interception & Re-Injection Layer"]
+    subgraph Interception["Outbound Interception & Context Layer"]
         OutHook["OutboundChatHook\n(IGameInteropProvider)"]
+        CtxListener["ChatContextListener\n(Read-Only, In-Memory)"]
+        LinkSnap["ChatLinkSnapshot\n(AgentChatLog Link State)"]
         Reentrancy["Re-entrancy Guard\n(Framework-Thread Flag)"]
         Sanitizer["Native Utf8String Builder\n& SanitizeString"]
     end
 
-    subgraph Pipeline["Core Translation Pipeline (Pure C#, Off-Thread)"]
+    subgraph Pipeline["Core Processing Pipeline (Pure C#, Off-Thread)"]
         CmdParser["Slash Command &\nChannel Classifier"]
+        Trivial["TrivialChatFilter\n(0 ms Skip, off in Enhance)"]
         Tokenizer["SeString & Game-Token\nMasker / Restorer"]
-        Context["Optional Rolling\nOutbound Context"]
-        Router["TranslationService\n(Failover & Timeout)"]
+        Context["ChannelChatContextBuffer\n(0-20 msgs per channel)"]
+        Router["TranslationService\n(Translate / Grammar / Enhance)"]
     end
 
     subgraph Providers["LLM Providers (ILlmTranslationProvider)"]
-        OpenAI["OpenAI / Compatible\n(GPT-4o-mini, Groq, OpenRouter)"]
+        OpenAI["OpenAI / Compatible\n(GPT-4o-mini, DeepSeek, Groq)"]
         Ollama["Local Ollama\n(localhost:11434)"]
     end
+
+    ChatFeed -.->|"Read-only OriginalSender/Message"| CtxListener
+    CtxListener -.->|"Store in memory only"| Context
 
     ChatBox -->|"1. User presses Enter"| OutHook
     OutHook -->|"Bypass if re-injected"| Reentrancy
     OutHook -->|"2. Suppress raw send & enqueue"| CmdParser
     CmdParser --> Tokenizer
-    Tokenizer --> Context
+    Tokenizer --> Trivial
+    Trivial -->|"Not trivial"| Context
+    OutHook -.->|"Snapshot <item>/<quest>/<pf>"| LinkSnap
     Context --> Router
     Router -->|"Primary"| OpenAI
     Router -.->|"Auto-Failover"| Ollama
-    Router -->|"3. Translated text"| Tokenizer
+    Router -->|"3. Processed text"| Tokenizer
     Tokenizer -->|"4. RunOnFrameworkThread"| Sanitizer
+    LinkSnap -.->|"Restore link state"| Sanitizer
     Sanitizer --> Reentrancy
-    Reentrancy -->|"5. Original ProcessChatBoxEntry"| ChatBox
+    Reentrancy -->|"5. Original ExecuteCommandInner"| ChatBox
     Router -.->|"On Error (NotifyOnly)"| EchoErr
 
     ImGuiUI -.->|"Config"| Router
@@ -130,14 +140,16 @@ sequenceDiagram
 ## 5. Module Breakdown
 
 ### 5.1 Outbound Interception (`Plugin/Game/OutboundChatHook.cs`)
-- Hooks `UIModule.ProcessChatBoxEntry` via `IGameInteropProvider.HookFromAddress`.
-- Reads the incoming `Utf8String*` into managed text + `SeString` payload representation.
+- Hooks both `ShellCommandModule.ExecuteCommandInner` and `UIModule.ProcessChatBoxEntry` via `IGameInteropProvider.HookFromAddress` (skips macros when `RaptureShellModule.Instance()->MacroCurrentLine >= 0`).
+- Reads the incoming `Utf8String*` into raw bytes, masks binary `SeString` payloads and text macros, and captures transient `AgentChatLog` link state via `ChatLinkSnapshot`.
 - **Re-entrancy Guard**: A main-thread boolean (`_isSendingTranslated`) wrapped in `try/finally` ensures re-injected messages pass straight through to `Original(...)`.
-- **Active Channel Detection**: When the player types without a slash prefix (e.g., `oi pessoal`), resolves whether outbound translation applies based on the active chat channel or global default setting.
+- **Late In-Flight Guard**: If the player disables outbound processing while a request is in flight, the late LLM reply is cleanly discarded.
+- **Active Channel Detection**: Uses `ActiveChannelResolver` (`RaptureShellModule.ChatType` → `ChatChannel`) so per-channel mode/language/style rules apply even when typing without a slash prefix.
+- **Trivial-Chat Instant Pass-Through**: `TrivialChatFilter` skips LLM calls in `0 ms` for shorthand, laughter, emoticons, numbers, and punctuation (bypassed in `Enhance` mode so short greetings like `"hi"` still get styled).
 - **Failure Policy (Configurable)**:
   - `NotifyOnly` (Recommended default): Prints an error locally via `IChatGui.PrintError` and **does not** leak the untranslated message to public chat.
   - `SendOriginal`: Falls back to sending the original untranslated text if all providers fail or time out.
-- **Instant Bypass Prefix**: Typing a configurable prefix (default `!` or `!raw `, e.g. `!raw o/`) strips the prefix and sends immediately without calling the LLM.
+- **Instant Bypass Prefix**: Typing a configurable prefix (default `!raw `, e.g. `!raw o/` or `/p !raw o/`) strips the prefix and sends immediately without calling the LLM.
 
 ### 5.2 Slash Command & Channel Classifier (`Core/Parsing`)
 - **Translatable Outbound Prefixes**:
@@ -150,9 +162,10 @@ sequenceDiagram
   - Any other slash command (`/ac`, `/action`, `/macro`, `/micon`, `/echo`, `/gpose`, `/waymark`, `/countdown`, `/xlplugins`, plugin commands, etc.).
 - **UTF-8 & Font-Safe Sanitizer**: Strips `\r`, `\n`, `\0`, enforces FFXIV's 500-byte UTF-8 ceiling on valid UTF-8 rune boundaries, and optionally normalizes characters missing from FFXIV's default `AXIS` bitmap font (Latin Extended-A/B such as Esperanto `ĉ`/`ĵ`, Polish `ł`, Turkish `ş`/`ğ`/`ı`, decomposed combining marks, and typographic smart quotes/dashes) while preserving Latin-1 (`ç`, `ã`, `é`, `ñ`, `ü`) and Japanese/CJK intact.
 
-### 5.3 `SeString` & Game-Token Masker (`Core/Tokens` & `Plugin/Game/SeStringMasker`)
-- Protects both text macros (`<t>`, `<pos>`, `<flag>`, `<mo>`, `<1>`–`<8>`, `<se.1>`–`<se.16>`) and binary `SeString` payloads (`AutoTranslatePayload`, `ItemPayload`, `MapLinkPayload`, `PlayerPayload`, `QuestPayload`).
-- Replaces each token with `⟦0⟧`, `⟦1⟧`, etc., instructs the LLM system prompt to preserve `⟦n⟧` verbatim, and restores them after translation (safely appending any payload if an LLM unexpectedly drops a marker).
+### 5.3 `SeString`, Macros & Link-State Preservation (`Core/Tokens`, `Plugin/Game/SeStringMasker`, `Plugin/Game/ChatLinkSnapshot`)
+- Protects both text macros (`<t>`, `<pos>`, `<flag>`, `<item>`, `<quest>`, `<status>`, `<pf>`, `<map>`, `<mo>`, `<1>`–`<8>`, `<se.1>`–`<se.16>`, `<recast.*>`) and binary `SeString` payloads (`AutoTranslatePayload`, `ItemPayload`, `MapLinkPayload`, `PlayerPayload`, `QuestPayload`, `StatusPayload`, `PartyFinderPayload`).
+- Captures and restores transient `AgentChatLog` link state (`LinkedItem`, `LinkedItemName`, `ContextItemId`, `LinkedQuestId`, `ContextStatusId`, `LinkedPartyFinderId`) across async LLM calls so `<item>` / `<quest>` / `<status>` / `<pf>` remain clickable on re-injection.
+- Replaces each token with `⟦0⟧`, `⟦1⟧`, etc., instructs the LLM system prompt to preserve `⟦n⟧` verbatim, and restores them after processing (safely appending any dropped payload/macro). Local previews and history display readable labels (`[Item: ...]`, `[Map: ...]`, Auto-Translate text).
 
 ### 5.4 LLM Translation Providers (`Core/Providers`)
 Unified interface focused on fast, natural chat translation:
@@ -178,8 +191,16 @@ public interface ILlmTranslationProvider
 - **FFXIV-Aware System Prompt & Framed User Turn**: Concise, deterministic (`temperature: 0.1–0.2`), explicitly instructs the LLM to translate informal/slang/elongated chat into the target language without echoing the source, match capitalization and energy (ALL-CAPS vs. casual lowercase, emoticons), output **only** the translated chat message (delimiters/quotes stripped), keep `⟦n⟧` placeholders untouched, and apply user-defined FFXIV glossary terms (e.g., `TB`, `PF`, `LB3`, `MT/OT`). The user message is framed with `Translate the following FFXIV chat message into {Target} ... <<<{text}>>>` to prevent fast/distilled models from echoing bare inputs.
 
 ### 5.5 Rolling Context (`Core/Context`)
-- **No Response Cache**: Outgoing chat translation is intentionally uncached (live LLM call every message) so every message reflects the latest prompt, glossary, model, and conversational context — avoiding stale outputs. Repeated shorthand (`o/`, `gg`, `tyfp`, `lol`, `ok`) is planned to be handled by zero-latency trivial-chat pass-through (Phase 5.5).
-- **Optional Rolling Outbound Context**: Keeps the last `N` (e.g., 3–5) translated messages per channel so follow-up messages keep consistent phrasing and pronouns.
+- **No Response Cache**: Outgoing chat translation is intentionally uncached (live LLM call every message) so every message reflects the latest prompt, glossary, style preset, mode, model, and conversational context — avoiding stale outputs. Universal shorthand, laughter, emoticons, numbers, and punctuation (`o/`, `gg`, `tyfp`, `lol`, `ok`, `kkkkk`, `>.<`) bypass the LLM instantly in `0 ms` via `TrivialChatFilter` (skipped in `Enhance` mode so even short greetings like `"hi"` get styled into the active persona).
+- **Same-Channel Read-Only Chat Context (`0–20` messages)**: `ChatContextListener` subscribes read-only to `IChatGui.ChatMessage` (`OriginalSender`/`OriginalMessage`, never touching `IsHandled` or printing/logging) and stores lines strictly in memory inside `ChannelChatContextBuffer` per `ChatChannel` (`Say`, `Party`, `FreeCompany`, `Alliance`, `Shout`, `Yell`, `Tell`, `Linkshell1–8`, `CWLS1–8`, `NoviceNetwork`). Setting the slider to `0` skips buffering completely. `/party` context never leaks into `/say` or `/linkshell`.
+- **3-Mode Writing Pipeline (Phase 5.6)**:
+  | Mode | Purpose | Style Preset | Same-Channel Context (`0–20`) |
+  | :--- | :--- | :--- | :--- |
+  | **`Translate`** | Translate to target language | Optional | Used |
+  | **`GrammarFix`** | Pure typo, accent, preposition & word-order fix (same language, faithful to player wording) | **Ignored** (no persona rewrite) | Omitted (stays faithful to sentence) |
+  | **`Enhance`** | Rewrite/polish in the same language with clearer phrasing or character voice (never invents facts) | Applied | Used |
+  *(Tip: players who occasionally want fuller phrasing can create an "Expand" Style Preset and use `Enhance` — avoiding a bloated 4th mode.)*
+- **Optional Auto-Split (>500 bytes)**: `Utf8ChatSanitizer.SplitForChat` splits long plain-text messages across multiple chat sends on word boundaries (falling back to Unicode `Rune` boundaries), preserving slash command prefixes on every chunk.
 
 ### 5.6 Observability & File Logging (`Core/Logging/DailyFileLogger.cs`)
 - **Dedicated Daily Log Files**: In addition to Dalamud's shared `dalamud.log` (`IPluginLog`), `TcheTranslate` writes structured, timestamped diagnostics to:
@@ -192,19 +213,20 @@ public interface ILlmTranslationProvider
 - **Secret Redaction**: Automatically masks `Bearer <token>` headers and `sk-...` / `sk-proj-...` key patterns before writing to disk.
 
 ### 5.7 UI & Quick Controls (`Plugin/UI`)
-- **Server Info Bar (`IDtrBar`) Badge**: Compact always-visible status (`TL: OFF` / `TL: PT→EN`) — left-click toggles outbound translation on/off immediately so the player always knows whether auto-translate is active; right-click opens Settings.
+- **Server Info Bar (`IDtrBar`) Badge**: Compact always-visible status (`TcheTL: OFF` / `TcheTL: EN` / `TcheTL: GRAM` / `TcheTL: ENH` / `TcheTL: ...` while in-flight) — click toggles outbound processing on/off immediately; tooltip displays active mode, style preset, and model.
+- **Quick Subcommands (`/tche`)**: `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar|enhance`, `style <name|none>`, `help`.
 - **ImGui Settings Window (`Dalamud.Bindings.ImGui` + `WindowSystem`)**:
-  - **General Tab**: Master toggle, default Source/Target languages, bypass prefix (`!raw`), failure policy (`NotifyOnly` / `SendOriginal`), local preview echo option.
-  - **Channels Tab**: Per-channel outbound enable/disable + optional per-channel target language override (e.g., FC in PT-BR, Party in EN).
-  - **LLM Providers Tab**: Primary & Fallback provider selection, Base URL, API key (password-masked), model name, timeout, and a **"Test Connection"** button.
-  - **Prompt & Glossary Tab**: Custom FFXIV glossary entries, editable system prompt, temperature/context settings.
-  - **History & Logs Tab**: Daily file logging controls, Open Log Folder, and recent outbound translations (`Original -> Translated`, latency, provider/errors).
+  - **General Tab**: Master toggle, DtrBar toggle, local preview, font-safe normalization, trivial-chat instant skip, auto-split >500 bytes, default mode & style preset, Source/Target languages, bypass prefix (`!raw`), failure policy.
+  - **Channels Tab**: Per-channel outbound enable/disable + mode, target language, and style preset overrides.
+  - **Providers Tab**: Primary & optional Fallback OpenAI-compatible endpoints, temperature, timeout, masked API keys, and **Test Request** (honors current mode & style preset).
+  - **Prompt & Styles Tab**: Rolling context size, custom instructions, user-defined **Style Presets** (with built-in defaults), and FFXIV glossary table.
+  - **History & Logs Tab**: Daily file logging controls, Open Log Folder, and recent outbound messages (`Channel`, `Mode`, `Latency`, `Original`, `Output/Error`).
 
 ---
 
 ## 6. Threading, Safety & Dalamud Constraints
 
-1. **Main-Thread Rule**: Never call `UIModule.ProcessChatBoxEntry` or `IChatGui` off the main thread. Always marshal via `IFramework.RunOnFrameworkThread`.
-2. **No Blocking in Hooks**: Never call `.Result` or `.Wait()` inside `ProcessChatBoxEntry` — returning early and dispatching async work guarantees zero frame hitching.
-3. **Clean Disposal**: Dispose `Hook<T>`, `IDtrBarEntry`, `ICommandManager` commands, `HttpClient`, and `CancellationTokenSource` in `Plugin.Dispose()` for safe hot-reloading in Dalamud DevTools.
-4. **Secret Safety**: Store API keys locally in Dalamud plugin config, mask them in ImGui (`ImGuiInputTextFlags.Password`), and never log keys or auth headers via `IPluginLog`.
+1. **Main-Thread Rule**: Never call `ShellCommandModule.ExecuteCommandInner`, `UIModule.ProcessChatBoxEntry`, `AgentChatLog`, or `IChatGui` off the main thread. Always marshal via `IFramework.RunOnFrameworkThread`.
+2. **No Blocking in Hooks**: Never call `.Result` or `.Wait()` inside intercepted hooks — returning early and dispatching async work guarantees zero frame hitching.
+3. **Clean Disposal**: Dispose `Hook<T>`, `ChatContextListener`, `IDtrBarEntry`, `ICommandManager` commands, `HttpClient`, `DailyFileLogger`, and `CancellationTokenSource` in `Plugin.Dispose()` for safe hot-reloading in Dalamud DevTools.
+4. **Secret Safety**: Store API keys locally in Dalamud plugin config, mask them in ImGui (`ImGuiInputTextFlags.Password`), and never log keys or auth headers via `IPluginLog` or `DailyFileLogger` (which also redacts `Bearer` / `sk-...` patterns defensively).
