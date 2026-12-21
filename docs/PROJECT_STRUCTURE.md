@@ -40,7 +40,7 @@ ffxiv-translation-project/
 │   │   │   ├── TrivialChatFilter.cs           # Instant 0 ms skip for shorthand/laughter/emoticons
 │   │   │   └── Utf8ChatSanitizer.cs           # Font normalization, 500B ceiling & SplitForChat
 │   │   ├── Tokens/
-│   │   │   └── TextMacroMasker.cs             # Protects <t>, <pos>, <flag>, <se.1>, <recast.*>
+│   │   │   └── TextMacroMasker.cs             # Protects <t>, <pos>, <flag>, <se.1>, <recast.*> & emoticons
 │   │   ├── Logging/
 │   │   │   └── DailyFileLogger.cs             # Thread-safe daily rolling log + retention & redaction
 │   │   ├── Context/
@@ -50,6 +50,8 @@ ffxiv-translation-project/
 │   │   │   ├── ILlmTranslationProvider.cs
 │   │   │   ├── OpenAiCompatibleOptions.cs
 │   │   │   └── OpenAiCompatibleProvider.cs    # OpenAI, Groq, OpenRouter, DeepSeek, Ollama /v1
+│   │   ├── Serialization/
+│   │   │   └── ConfigTransferCodec.cs         # Versioned JSON export/import for presets & config
 │   │   └── Services/
 │   │       └── TranslationService.cs          # Primary LLM -> Auto-Failover -> Result
 │   │
@@ -88,6 +90,8 @@ ffxiv-translation-project/
         │   └── Utf8ChatSanitizerTests.cs
         ├── Providers/
         │   └── OpenAiCompatibleProviderTests.cs
+        ├── Serialization/
+        │   └── ConfigTransferCodecTests.cs
         ├── Services/
         │   └── TranslationServiceTests.cs
         └── Tokens/

@@ -35,13 +35,15 @@ public sealed class GlossaryPromptBuilder
                 sb.AppendLine("- Only return the input unchanged if it is already completely natural and error-free.");
                 sb.AppendLine("- Output ONLY the corrected chat message. Do not add quotes, delimiters, explanations, notes, or prefixes.");
                 sb.AppendLine("- Match the original capitalization and energy (keep ALL-CAPS emphatic, keep casual lowercase lowercase, do not add unnecessary periods).");
+                sb.AppendLine("- Keep intentional expressive elongations and interjections unchanged (e.g., \"ebaaa\", \"oiii\", \"noooo\", \"yayyy\"); do NOT shorten them.");
                 sb.AppendLine("- Preserve all placeholder tokens like ⟦0⟧, ⟦1⟧, etc. verbatim in their natural position.");
-                sb.AppendLine("- Preserve player names, emoticons (o/, :D, :d, >.<, o.o, ^^), and standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp) verbatim.");
+                sb.AppendLine("- Preserve player names, standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp), and ALL emoticons/kaomoji character-for-character (e.g., :>, :3, :D, :d, o/, >.<, o.o, ^^, T_T) — NEVER replace one emoticon with another.");
                 sb.AppendLine("- Output a single line with no line breaks.");
                 sb.AppendLine("Examples:");
                 sb.AppendLine("- Input: <<<ohw are you>>> -> Output: how are you");
                 sb.AppendLine("- Input: <<<drive a car you would?>>> -> Output: would you drive a car?");
                 sb.AppendLine("- Input: <<<voce pedir carona gostaria?>>> -> Output: você gostaria de pedir carona?");
+                sb.AppendLine("- Input: <<<ebaaa :> legal>>> -> Output: ebaaa :> legal");
                 break;
 
             case ProcessingMode.Enhance:
@@ -55,9 +57,10 @@ public sealed class GlossaryPromptBuilder
                 }
                 sb.AppendLine("- Fix any spelling, accent, grammar, or word-order errors, and express the player's exact intent more clearly or in the requested writing style/persona.");
                 sb.AppendLine("- Keep it concise and natural for in-game chat. Do NOT invent new facts, excuses, or details the player did not mean.");
+                sb.AppendLine("- Rewrite ONLY the new message inside <<<...>>>. Do NOT prepend greetings, salutations, catchphrases, or sentences from previous messages unless the input itself contains them.");
                 sb.AppendLine("- Output ONLY the enhanced chat message. Do not add quotes, delimiters, explanations, notes, or prefixes.");
                 sb.AppendLine("- Preserve all placeholder tokens like ⟦0⟧, ⟦1⟧, etc. verbatim in their natural position.");
-                sb.AppendLine("- Preserve player names, emoticons (o/, :D, :d, >.<, o.o, ^^), and standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp) verbatim.");
+                sb.AppendLine("- Preserve player names, standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp), and ALL emoticons/kaomoji character-for-character (e.g., :>, :3, :D, :d, o/, >.<, o.o, ^^, T_T) — NEVER replace one emoticon with another.");
                 sb.AppendLine("- Output a single line with no line breaks.");
                 sb.AppendLine("Examples (notice the output ALWAYS stays in the input's language):");
                 sb.AppendLine("- Style: polite | Input: <<<bora logo que to sem tempo>>> -> Output: Vamos logo, por favor, estou com pouco tempo.");
@@ -78,7 +81,7 @@ public sealed class GlossaryPromptBuilder
                 sb.AppendLine("- Output ONLY the translated chat message. Do not add quotes, delimiters, explanations, notes, or prefixes.");
                 sb.AppendLine("- Match the original capitalization and energy (keep ALL-CAPS emphatic, keep casual lowercase lowercase, do not add unnecessary periods).");
                 sb.AppendLine("- Preserve all placeholder tokens like ⟦0⟧, ⟦1⟧, etc. verbatim in their natural position.");
-                sb.AppendLine("- Preserve player names, emoticons (o/, :D, :d, >.<, o.o, ^^), and standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp) verbatim.");
+                sb.AppendLine("- Preserve player names, standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp), and ALL emoticons/kaomoji character-for-character (e.g., :>, :3, :D, :d, o/, >.<, o.o, ^^, T_T) — NEVER replace one emoticon with another.");
                 sb.AppendLine("- Output a single line with no line breaks.");
                 break;
         }
@@ -131,7 +134,7 @@ public sealed class GlossaryPromptBuilder
             ProcessingMode.GrammarFix =>
                 $"Correct the spelling, accents, grammar, and word order in the SAME language for this FFXIV chat message (output ONLY the corrected message):\n<<<{text}>>>",
             ProcessingMode.Enhance =>
-                $"Rewrite and polish this FFXIV chat message following the active style. KEEP the EXACT SAME language as the text inside <<<...>>> (do NOT translate to English). Output ONLY the rewritten message:\n<<<{text}>>>",
+                $"Rewrite and polish ONLY this new FFXIV chat message following the active style (do NOT repeat greetings, openings, or lines from prior messages). KEEP the EXACT SAME language as the text inside <<<...>>> (do NOT translate to English). Output ONLY the rewritten message:\n<<<{text}>>>",
             _ =>
                 $"Translate the following FFXIV chat message into {targetLanguage.Trim()} (output ONLY the translation):\n<<<{text}>>>"
         };

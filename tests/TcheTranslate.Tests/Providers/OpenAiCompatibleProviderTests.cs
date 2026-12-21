@@ -65,9 +65,147 @@ public sealed class OpenAiCompatibleProviderTests
         Assert.NotNull(capturedBody);
         using var doc = JsonDocument.Parse(capturedBody!);
         Assert.Equal("gpt-4o-mini", doc.RootElement.GetProperty("model").GetString());
+        Assert.False(doc.RootElement.TryGetProperty("max_tokens", out _));
+        Assert.False(doc.RootElement.TryGetProperty("reasoning_effort", out _));
         var messages = doc.RootElement.GetProperty("messages");
         Assert.Contains("Tankbuster", messages[0].GetProperty("content").GetString());
         Assert.Contains("<<<puxa tudo>>>", messages[1].GetProperty("content").GetString());
+    }
+
+    [Theory]
+    [InlineData(256, ReasoningEffortMode.None, 256, "none")]
+    [InlineData(512, ReasoningEffortMode.Minimal, 512, "minimal")]
+    [InlineData(1024, ReasoningEffortMode.Low, 1024, "low")]
+    public async Task TranslateAsync_SendsMaxTokensAndReasoningEffort_WhenConfigured(
+        int maxTokens,
+        ReasoningEffortMode reasoningMode,
+        int expectedMaxTokens,
+        string expectedReasoning)
+    {
+        string? capturedBody = null;
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "finish_reason": "stop",
+                      "message": { "role": "assistant", "content": "hello" }
+                    }
+                  ]
+                }
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions(
+                "https://api.example.com/v1",
+                "key",
+                "model",
+                MaxTokens: maxTokens,
+                ReasoningEffort: reasoningMode));
+
+        var result = await provider.TranslateAsync(new TranslationRequest("oi", "Auto", "English", ChatChannel.Say));
+
+        Assert.True(result.Success);
+        Assert.False(result.Truncated);
+        using var doc = JsonDocument.Parse(capturedBody!);
+        Assert.Equal(expectedMaxTokens, doc.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(expectedReasoning, doc.RootElement.GetProperty("reasoning_effort").GetString());
+    }
+
+    [Fact]
+    public async Task TranslateAsync_ReturnsActionableError_WhenFinishReasonLengthWithEmptyContent()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "finish_reason": "length",
+                      "message": { "role": "assistant", "content": "" }
+                    }
+                  ]
+                }
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model", MaxTokens: 128));
+
+        var result = await provider.TranslateAsync(new TranslationRequest("oi", "Auto", "English", ChatChannel.Say));
+
+        Assert.False(result.Success);
+        Assert.Contains("max_tokens", result.ErrorMessage);
+        Assert.Contains("128", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task TranslateAsync_SetsTruncatedFlag_WhenFinishReasonLengthWithContent()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "finish_reason": "length",
+                      "message": { "role": "assistant", "content": "partial reply" }
+                    }
+                  ]
+                }
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model", MaxTokens: 128));
+
+        var result = await provider.TranslateAsync(new TranslationRequest("oi", "Auto", "English", ChatChannel.Say));
+
+        Assert.True(result.Success);
+        Assert.True(result.Truncated);
+        Assert.Equal("partial reply", result.TranslatedText);
+    }
+
+    [Fact]
+    public async Task TranslateAsync_AppendsHint_WhenHttp400MentionsReasoning()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("{\"error\":\"reasoning_effort none is not supported for this model\"}")
+            }));
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model", ReasoningEffort: ReasoningEffortMode.None));
+
+        var result = await provider.TranslateAsync(new TranslationRequest("oi", "Auto", "English", ChatChannel.Say));
+
+        Assert.False(result.Success);
+        Assert.Contains("400", result.ErrorMessage);
+        Assert.Contains("Default or Minimal", result.ErrorMessage);
     }
 
     [Fact]

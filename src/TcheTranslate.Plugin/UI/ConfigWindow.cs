@@ -10,6 +10,8 @@ using TcheTranslate.Core.Context;
 using TcheTranslate.Core.Logging;
 using TcheTranslate.Core.Models;
 using TcheTranslate.Core.Parsing;
+using TcheTranslate.Core.Providers;
+using TcheTranslate.Core.Serialization;
 using TcheTranslate.Core.Services;
 using TcheTranslate.Core.Tokens;
 using TcheTranslate.Plugin.Services;
@@ -55,6 +57,13 @@ public sealed class ConfigWindow : Window
         "Enhance / Style (same language + persona)"
     ];
     private static readonly string[] OverrideModeLabels = ["Default", "Translate", "Grammar Fix", "Enhance"];
+    private static readonly string[] ReasoningEffortLabels =
+    [
+        "Default (provider decides)",
+        "None (disable thinking)",
+        "Minimal",
+        "Low"
+    ];
 
     private readonly Configuration _config;
     private readonly Action _saveConfig;
@@ -73,6 +82,20 @@ public sealed class ConfigWindow : Window
 
     private string _newStyleName = string.Empty;
     private string _newStyleInstructions = string.Empty;
+
+    private bool _includeApiKeysOnExport;
+    private string _configTransferStatus = string.Empty;
+    private bool _configTransferIsError;
+    private bool _openImportConfigModal;
+    private string _configImportText = string.Empty;
+    private ImportResult<ConfigTransferPayload>? _configImportPreview;
+
+    private string _presetTransferStatus = string.Empty;
+    private bool _presetTransferIsError;
+    private bool _openImportPresetsModal;
+    private bool _presetImportReplaceAll;
+    private string _presetImportText = string.Empty;
+    private ImportResult<IReadOnlyList<StylePreset>>? _presetImportPreview;
 
     public ConfigWindow(
         Configuration config,
@@ -137,6 +160,16 @@ public sealed class ConfigWindow : Window
         }
 
         if (changed)
+        {
+            _saveConfig();
+        }
+
+        if (DrawImportConfigModal())
+        {
+            _saveConfig();
+        }
+
+        if (DrawImportPresetsModal())
         {
             _saveConfig();
         }
@@ -261,6 +294,32 @@ public sealed class ConfigWindow : Window
 
         ImGui.TextDisabled("Commands: /tche | on | off | toggle | lang <target> | mode translate|grammar|enhance | style <name|none>");
         ImGui.TextDisabled("Tip: Prefix any message with the bypass prefix (e.g., !raw o/ or /p !raw o/) to send untranslated.");
+
+        ImGui.Separator();
+        ImGui.TextUnformatted("Backup & Sharing (Export / Import)");
+
+        if (ImGui.Button("Export Config"))
+        {
+            ExportConfigToClipboard();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Import Config"))
+        {
+            _configImportText = ImGui.GetClipboardText() ?? string.Empty;
+            _configImportPreview = string.IsNullOrWhiteSpace(_configImportText)
+                ? null
+                : ConfigTransferCodec.ImportConfig(_configImportText);
+            _openImportConfigModal = true;
+        }
+        ImGui.SameLine();
+        ImGui.Checkbox("Include API keys on export (unsafe for sharing)", ref _includeApiKeysOnExport);
+
+        if (!string.IsNullOrEmpty(_configTransferStatus))
+        {
+            ImGui.TextColored(
+                _configTransferIsError ? new Vector4(1f, 0.45f, 0.45f, 1f) : new Vector4(0.55f, 0.9f, 0.55f, 1f),
+                _configTransferStatus);
+        }
 
         return changed;
     }
@@ -462,6 +521,25 @@ public sealed class ConfigWindow : Window
             changed = true;
         }
 
+        var maxTokens = _config.MaxTokens;
+        if (ImGui.SliderInt("Max Tokens (0 = default)", ref maxTokens, 0, 2048))
+        {
+            _config.MaxTokens = maxTokens;
+        }
+        if (ImGui.IsItemDeactivatedAfterEdit())
+        {
+            changed = true;
+        }
+        ImGui.TextDisabled("~256 tokens covers one 500-byte FFXIV chat line (use 512+ for auto-split or reasoning models). Ctrl+Click to type exact value.");
+
+        var reasoningIdx = (int)_config.ReasoningEffort;
+        if (ImGui.Combo("Reasoning Effort", ref reasoningIdx, ReasoningEffortLabels, ReasoningEffortLabels.Length))
+        {
+            _config.ReasoningEffort = (ReasoningEffortMode)reasoningIdx;
+            changed = true;
+        }
+        ImGui.TextDisabled("Set to 'None' to disable thinking on models that support it (NanoGPT, OpenAI, Groq). Use 'Default' or 'Minimal' if a model returns HTTP 400.");
+
         ImGui.Separator();
         var enableFallback = _config.EnableFallbackProvider;
         if (ImGui.Checkbox("Enable Auto-Failover Fallback Provider (e.g. local Ollama / secondary API)", ref enableFallback))
@@ -543,8 +621,13 @@ public sealed class ConfigWindow : Window
         }
         ImGui.TextDisabled($"Buffered: {_chatContextBuffer.GetSummary()} (read-only in-memory per channel; never logged or translated inbound).");
 
+        ImGui.Separator();
+        ImGui.TextUnformatted("Custom Prompt Instructions");
+        ImGui.SameLine();
+        ImGui.TextDisabled("(global — appended to all modes; use Style Presets for per-mode/channel tone)");
+
         var customPrompt = _config.CustomSystemInstructions;
-        if (ImGui.InputTextMultiline("Custom Prompt Instructions", ref customPrompt, 1024, new Vector2(-1, 60)))
+        if (ImGui.InputTextMultiline("##customPrompt", ref customPrompt, 1024, new Vector2(-1, 60)))
         {
             _config.CustomSystemInstructions = customPrompt;
         }
@@ -560,6 +643,28 @@ public sealed class ConfigWindow : Window
         {
             AddDefaultStylePresets();
             changed = true;
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Export Presets"))
+        {
+            ExportPresetsToClipboard();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Import Presets"))
+        {
+            _presetImportText = ImGui.GetClipboardText() ?? string.Empty;
+            _presetImportReplaceAll = false;
+            _presetImportPreview = string.IsNullOrWhiteSpace(_presetImportText)
+                ? null
+                : ConfigTransferCodec.ImportStylePresets(_presetImportText);
+            _openImportPresetsModal = true;
+        }
+
+        if (!string.IsNullOrEmpty(_presetTransferStatus))
+        {
+            ImGui.TextColored(
+                _presetTransferIsError ? new Vector4(1f, 0.45f, 0.45f, 1f) : new Vector4(0.55f, 0.9f, 0.55f, 1f),
+                _presetTransferStatus);
         }
 
         ImGui.SetNextItemWidth(160);
@@ -918,6 +1023,217 @@ public sealed class ConfigWindow : Window
         }
     }
 
+    private void ExportConfigToClipboard()
+    {
+        try
+        {
+            var payload = _config.ToTransferPayload(_includeApiKeysOnExport);
+            var json = ConfigTransferCodec.ExportConfig(payload, _includeApiKeysOnExport);
+            ImGui.SetClipboardText(json);
+
+            _configTransferIsError = false;
+            _configTransferStatus = _includeApiKeysOnExport
+                ? "Copied full config JSON to clipboard (WARNING: API keys INCLUDED)."
+                : "Copied full config JSON to clipboard (API keys excluded).";
+            _fileLogger.Info(
+                "Config",
+                $"Exported config to clipboard (IncludeApiKeys={_includeApiKeysOnExport}, Presets={_config.StylePresets.Count}, Glossary={_config.Glossary.Count}).");
+        }
+        catch (Exception ex)
+        {
+            _configTransferIsError = true;
+            _configTransferStatus = $"Export failed: {ex.Message}";
+            _fileLogger.Error("Config", "Failed to export config to clipboard.", ex);
+        }
+    }
+
+    private void ExportPresetsToClipboard()
+    {
+        if (_config.StylePresets.Count == 0)
+        {
+            _presetTransferIsError = true;
+            _presetTransferStatus = "No style presets to export.";
+            return;
+        }
+
+        try
+        {
+            var json = ConfigTransferCodec.ExportStylePresets(_config.StylePresets);
+            ImGui.SetClipboardText(json);
+
+            _presetTransferIsError = false;
+            _presetTransferStatus = $"Copied {_config.StylePresets.Count} style preset(s) to clipboard.";
+            _fileLogger.Info("Config", $"Exported {_config.StylePresets.Count} style preset(s) to clipboard.");
+        }
+        catch (Exception ex)
+        {
+            _presetTransferIsError = true;
+            _presetTransferStatus = $"Export failed: {ex.Message}";
+            _fileLogger.Error("Config", "Failed to export style presets to clipboard.", ex);
+        }
+    }
+
+    private bool DrawImportConfigModal()
+    {
+        const string modalId = "Import Config###ImportConfigModal";
+        if (_openImportConfigModal)
+        {
+            ImGui.OpenPopup(modalId);
+            _openImportConfigModal = false;
+        }
+
+        var applied = false;
+        if (!ImGui.BeginPopupModal(modalId, ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            return false;
+        }
+
+        ImGui.TextUnformatted("Paste exported TcheTranslate config JSON (or a raw TcheTranslate.json backup):");
+        if (ImGui.Button("Paste from Clipboard"))
+        {
+            _configImportText = ImGui.GetClipboardText() ?? string.Empty;
+            _configImportPreview = ConfigTransferCodec.ImportConfig(_configImportText);
+        }
+        ImGui.SameLine();
+        ImGui.TextDisabled("Empty or omitted API keys preserve your currently saved keys.");
+
+        if (ImGui.InputTextMultiline("##configImportJson", ref _configImportText, 262144, new Vector2(620, 220)))
+        {
+            _configImportPreview = ConfigTransferCodec.ImportConfig(_configImportText);
+        }
+
+        var preview = _configImportPreview;
+        if (preview is null)
+        {
+            ImGui.TextDisabled("Paste JSON above to validate and preview before applying.");
+        }
+        else if (!preview.Success || preview.Value is null)
+        {
+            ImGui.TextColored(new Vector4(1f, 0.45f, 0.45f, 1f), preview.ErrorMessage ?? "Invalid config JSON.");
+        }
+        else
+        {
+            var cfg = preview.Value;
+            var primaryKeyState = cfg.ApiKey is null ? "preserved" : "replaced";
+            var fallbackKeyState = cfg.FallbackApiKey is null ? "preserved" : "replaced";
+            ImGui.TextColored(
+                new Vector4(0.55f, 0.9f, 0.55f, 1f),
+                $"Ready: Mode={cfg.DefaultMode}, Model={cfg.Model}, Target={cfg.TargetLanguage}, Presets={cfg.StylePresets.Count}, Glossary={cfg.Glossary.Count}, Channels={cfg.ChannelRules.Count}");
+            ImGui.TextDisabled($"API keys: primary={primaryKeyState}, fallback={fallbackKeyState}. Applying replaces current settings.");
+        }
+
+        ImGui.Separator();
+        var canApply = preview is { Success: true, Value: not null };
+        ImGui.BeginDisabled(!canApply);
+        if (ImGui.Button("Apply Config") && preview?.Value is not null)
+        {
+            var cfg = preview.Value;
+            _config.ApplyTransferPayload(cfg);
+            _configTransferIsError = false;
+            _configTransferStatus = $"Imported config (Model={cfg.Model}, Mode={cfg.DefaultMode}, Presets={cfg.StylePresets.Count}, Glossary={cfg.Glossary.Count}).";
+            _fileLogger.Info(
+                "Config",
+                $"Imported config (Mode={cfg.DefaultMode}, Model={cfg.Model}, Presets={cfg.StylePresets.Count}, Glossary={cfg.Glossary.Count}, PrimaryKeyIncluded={cfg.ApiKey is not null}, FallbackKeyIncluded={cfg.FallbackApiKey is not null}).");
+            applied = true;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel"))
+        {
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+        return applied;
+    }
+
+    private bool DrawImportPresetsModal()
+    {
+        const string modalId = "Import Style Presets###ImportPresetsModal";
+        if (_openImportPresetsModal)
+        {
+            ImGui.OpenPopup(modalId);
+            _openImportPresetsModal = false;
+        }
+
+        var applied = false;
+        if (!ImGui.BeginPopupModal(modalId, ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            return false;
+        }
+
+        ImGui.TextUnformatted("Paste exported TcheTranslate presets JSON (envelope, array, or single preset):");
+        ImGui.Checkbox("Replace all existing presets (unchecked = merge by name)", ref _presetImportReplaceAll);
+        if (ImGui.Button("Paste from Clipboard"))
+        {
+            _presetImportText = ImGui.GetClipboardText() ?? string.Empty;
+            _presetImportPreview = ConfigTransferCodec.ImportStylePresets(_presetImportText);
+        }
+
+        if (ImGui.InputTextMultiline("##presetImportJson", ref _presetImportText, 131072, new Vector2(560, 180)))
+        {
+            _presetImportPreview = ConfigTransferCodec.ImportStylePresets(_presetImportText);
+        }
+
+        var preview = _presetImportPreview;
+        if (preview is null)
+        {
+            ImGui.TextDisabled("Paste JSON above to validate and preview before importing.");
+        }
+        else if (!preview.Success || preview.Value is null)
+        {
+            ImGui.TextColored(new Vector4(1f, 0.45f, 0.45f, 1f), preview.ErrorMessage ?? "Invalid presets JSON.");
+        }
+        else
+        {
+            var names = new string[preview.Value.Count];
+            for (var i = 0; i < preview.Value.Count; i++)
+            {
+                names[i] = preview.Value[i].Name;
+            }
+            var skippedSuffix = preview.SkippedCount > 0 ? $", {preview.SkippedCount} skipped" : string.Empty;
+            ImGui.TextColored(
+                new Vector4(0.55f, 0.9f, 0.55f, 1f),
+                $"Ready: {preview.Value.Count} preset(s){skippedSuffix} — {string.Join(", ", names)}");
+        }
+
+        ImGui.Separator();
+        var canImport = preview is { Success: true, Value: not null };
+        ImGui.BeginDisabled(!canImport);
+        if (ImGui.Button("Import") && preview?.Value is not null)
+        {
+            var summary = ConfigTransferCodec.MergeStylePresets(_config.StylePresets, preview.Value, _presetImportReplaceAll);
+            if (_presetImportReplaceAll &&
+                !string.IsNullOrWhiteSpace(_config.ActiveStylePresetName) &&
+                _config.FindStylePresetInstructions(_config.ActiveStylePresetName) is null)
+            {
+                _config.ActiveStylePresetName = string.Empty;
+            }
+
+            _presetTransferIsError = false;
+            _presetTransferStatus = _presetImportReplaceAll
+                ? $"Replaced presets with {summary.Total} imported preset(s)."
+                : $"Imported presets: {summary.Added} added, {summary.Updated} updated (total: {summary.Total}).";
+            _fileLogger.Info(
+                "Config",
+                $"Imported style presets (ReplaceAll={_presetImportReplaceAll}, Added={summary.Added}, Updated={summary.Updated}, Total={summary.Total}).");
+            applied = true;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel"))
+        {
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+        return applied;
+    }
+
     private void OpenLogFolder()
     {
         try
@@ -975,7 +1291,12 @@ public sealed class ConfigWindow : Window
                         ? Utf8ChatSanitizer.NormalizeForFfxivFont(restored)
                         : restored;
 
-                    _testStatus = $"OK ({result.ProviderId}, {modeLabel}, {label}): {finalOutput}";
+                    var truncTag = result.Truncated ? " [TRUNCATED by max_tokens]" : string.Empty;
+                    _testStatus = $"OK ({result.ProviderId}, {modeLabel}, {label}){truncTag}: {finalOutput}";
+                    if (result.Truncated)
+                    {
+                        _fileLogger.Warn("Test", $"Connection test output hit max_tokens ({_config.MaxTokens}).");
+                    }
                     _fileLogger.Info(
                         "Test",
                         _config.LogMessageContents

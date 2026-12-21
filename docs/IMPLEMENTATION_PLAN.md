@@ -123,8 +123,11 @@ Each phase produces a testable milestone so core logic is verified before hookin
   - [x] **`Enhance`**: Same-language rewrite/polish using the active **Style Preset** + same-channel context (never invents facts), with explicit input-language lock + multilingual PT/EN few-shot examples so English style presets never force English output.
   - [x] Extended `TcheCommandParser` (`/tche mode translate|grammar|enhance`), `DtrBarController` (`TcheTL: ENH`), and **General** / **Channels** / **Prompt & Styles** / **History & Logs** UI tabs.
 - [x] **Unit Test Verification**: `117/117` xUnit tests pass (`229 ms`), covering `ChannelChatContextBuffer` (`0–20` cap, per-channel isolation, `GetSummary`), `GrammarFix` ignoring Style Presets, `Enhance` language-lock & applying Style Presets/context, and `/tche mode enhance`.
-- [ ] **In-Game Verification**:
-  - Reply in `/party` referencing a teammate's prior question with `0–20` context active and confirm zero cross-channel leak into `/say` or `/linkshell`; verify `/tche mode enhance` stays in Portuguese/Japanese with English style presets active.
+- [x] **Optional `max_tokens` & `reasoning_effort` Controls**: Added `MaxTokens` (`0` = omit / provider default, `16–4096`), `ReasoningEffortMode` (`Default`, `None`, `Minimal`, `Low`), `finish_reason == "length"` truncation detection (`TranslationResult.Truncated` + actionable empty-output error), and HTTP 400 reasoning hint in `OpenAiCompatibleProvider` + **Providers** tab.
+- [x] **Export / Import Presets & Full Config**: Added `ConfigTransferCodec` (`tchetranslate.presets` & `tchetranslate.config` v1 envelopes, raw array/single preset/raw `TcheTranslate.json` support, bounds clamping, format/version guards, API keys stripped by default on export and preserved when omitted/blank on import) with clipboard + preview/confirmation modals in **General** and **Prompt & Styles**.
+- [x] **Emoticon Masking & Prompt Refinements**: Added deterministic standalone emoticon/kaomoji masking in `TextMacroMasker` (with lambda restore safety for `$` tokens and strict URL/time/ratio boundaries), anti-repetition rules preventing `Enhance`/context from repeating prior greetings, and `GrammarFix` preservation of expressive elongations (`142/142` tests passing in `555 ms`).
+- [x] **In-Game Verification** *(verified in `tchetranslate-2026-12-21.log`)*:
+  - Verified `Enhance` with custom `Wide-Eyed Sprout` & `Gentleman Inspector` personas, Portuguese language lock, live `ctx=1` / `ctx=2` same-channel context, `MaxTokens=513` + `Reasoning=Minimal` (`895ms–1658ms` on `google/gemini-3.5-flash-lite`), and `Custom Prompt Instructions` UI header fix.
 
 ---
 

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Dalamud.Configuration;
 using TcheTranslate.Core.Models;
+using TcheTranslate.Core.Providers;
+using TcheTranslate.Core.Serialization;
 
 namespace TcheTranslate.Plugin;
 
@@ -95,6 +97,16 @@ public sealed class Configuration : IPluginConfiguration
     /// Request timeout in seconds.
     /// </summary>
     public int TimeoutSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// Optional <c>max_tokens</c> limit sent to OpenAI-compatible endpoints (0 = omit and use provider default).
+    /// </summary>
+    public int MaxTokens { get; set; } = 0;
+
+    /// <summary>
+    /// Optional <c>reasoning_effort</c> hint (Default omits the field; None sends "none" to disable thinking where supported).
+    /// </summary>
+    public ReasoningEffortMode ReasoningEffort { get; set; } = ReasoningEffortMode.Default;
 
     /// <summary>
     /// Enables EchoXIV-style automatic failover to a secondary OpenAI-compatible endpoint (e.g. local Ollama).
@@ -251,5 +263,150 @@ public sealed class Configuration : IPluginConfiguration
         }
 
         return dict;
+    }
+
+    public ConfigTransferPayload ToTransferPayload(bool includeApiKeys)
+    {
+        var presets = new List<StylePreset>(StylePresets.Count);
+        foreach (var preset in StylePresets)
+        {
+            presets.Add(new StylePreset
+            {
+                Name = preset.Name,
+                Instructions = preset.Instructions
+            });
+        }
+
+        var glossary = new List<GlossaryEntry>(Glossary.Count);
+        foreach (var entry in Glossary)
+        {
+            glossary.Add(new GlossaryEntry
+            {
+                Term = entry.Term,
+                Translation = entry.Translation
+            });
+        }
+
+        var rules = new Dictionary<ChatChannel, ChannelRule>(ChannelRules.Count);
+        foreach (var (channel, rule) in ChannelRules)
+        {
+            rules[channel] = new ChannelRule
+            {
+                Enabled = rule.Enabled,
+                TargetLanguageOverride = rule.TargetLanguageOverride,
+                ModeOverride = rule.ModeOverride,
+                StylePresetOverride = rule.StylePresetOverride
+            };
+        }
+
+        return new ConfigTransferPayload
+        {
+            Enabled = Enabled,
+            DefaultMode = DefaultMode,
+            SourceLanguage = SourceLanguage,
+            TargetLanguage = TargetLanguage,
+            ActiveStylePresetName = ActiveStylePresetName,
+            BypassPrefix = BypassPrefix,
+            SkipTrivialMessages = SkipTrivialMessages,
+            AutoSplitLongMessages = AutoSplitLongMessages,
+            TranslateEmotes = TranslateEmotes,
+            ShowLocalPreview = ShowLocalPreview,
+            ShowDtrBar = ShowDtrBar,
+            NormalizeForFfxivFont = NormalizeForFfxivFont,
+            ApiBaseUrl = ApiBaseUrl,
+            ApiKey = includeApiKeys ? ApiKey : null,
+            Model = Model,
+            Temperature = Temperature,
+            TimeoutSeconds = TimeoutSeconds,
+            MaxTokens = MaxTokens,
+            ReasoningEffort = ReasoningEffort,
+            EnableFallbackProvider = EnableFallbackProvider,
+            FallbackApiBaseUrl = FallbackApiBaseUrl,
+            FallbackApiKey = includeApiKeys ? FallbackApiKey : null,
+            FallbackModel = FallbackModel,
+            FallbackSendOriginalOnError = FallbackSendOriginalOnError,
+            ContextMessageCount = ContextMessageCount,
+            CustomSystemInstructions = CustomSystemInstructions,
+            StylePresets = presets,
+            Glossary = glossary,
+            ChannelRules = rules,
+            EnableFileLogging = EnableFileLogging,
+            LogMessageContents = LogMessageContents,
+            LogRetentionDays = LogRetentionDays
+        };
+    }
+
+    public void ApplyTransferPayload(ConfigTransferPayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        Enabled = payload.Enabled;
+        DefaultMode = payload.DefaultMode;
+        SourceLanguage = payload.SourceLanguage;
+        TargetLanguage = payload.TargetLanguage;
+        ActiveStylePresetName = payload.ActiveStylePresetName;
+        BypassPrefix = payload.BypassPrefix;
+        SkipTrivialMessages = payload.SkipTrivialMessages;
+        AutoSplitLongMessages = payload.AutoSplitLongMessages;
+        TranslateEmotes = payload.TranslateEmotes;
+        ShowLocalPreview = payload.ShowLocalPreview;
+        ShowDtrBar = payload.ShowDtrBar;
+        NormalizeForFfxivFont = payload.NormalizeForFfxivFont;
+        ApiBaseUrl = payload.ApiBaseUrl;
+        if (!string.IsNullOrWhiteSpace(payload.ApiKey))
+        {
+            ApiKey = payload.ApiKey;
+        }
+        Model = payload.Model;
+        Temperature = payload.Temperature;
+        TimeoutSeconds = payload.TimeoutSeconds;
+        MaxTokens = payload.MaxTokens;
+        ReasoningEffort = payload.ReasoningEffort;
+        EnableFallbackProvider = payload.EnableFallbackProvider;
+        FallbackApiBaseUrl = payload.FallbackApiBaseUrl;
+        if (!string.IsNullOrWhiteSpace(payload.FallbackApiKey))
+        {
+            FallbackApiKey = payload.FallbackApiKey;
+        }
+        FallbackModel = payload.FallbackModel;
+        FallbackSendOriginalOnError = payload.FallbackSendOriginalOnError;
+        ContextMessageCount = payload.ContextMessageCount;
+        CustomSystemInstructions = payload.CustomSystemInstructions;
+
+        StylePresets.Clear();
+        foreach (var preset in payload.StylePresets)
+        {
+            StylePresets.Add(new StylePreset
+            {
+                Name = preset.Name,
+                Instructions = preset.Instructions
+            });
+        }
+
+        Glossary.Clear();
+        foreach (var entry in payload.Glossary)
+        {
+            Glossary.Add(new GlossaryEntry
+            {
+                Term = entry.Term,
+                Translation = entry.Translation
+            });
+        }
+
+        ChannelRules.Clear();
+        foreach (var (channel, rule) in payload.ChannelRules)
+        {
+            ChannelRules[channel] = new ChannelRule
+            {
+                Enabled = rule.Enabled,
+                TargetLanguageOverride = rule.TargetLanguageOverride,
+                ModeOverride = rule.ModeOverride,
+                StylePresetOverride = rule.StylePresetOverride
+            };
+        }
+
+        EnableFileLogging = payload.EnableFileLogging;
+        LogMessageContents = payload.LogMessageContents;
+        LogRetentionDays = payload.LogRetentionDays;
     }
 }

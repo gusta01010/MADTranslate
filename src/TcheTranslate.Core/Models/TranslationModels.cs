@@ -30,4 +30,5 @@ public sealed record TranslationResult(
     string TranslatedText,
     string ProviderId,
     long LatencyMs,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    bool Truncated = false);

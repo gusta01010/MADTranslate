@@ -78,15 +78,29 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
         if (request.RecentContext is { Count: > 0 })
         {
             var contextBlock = string.Join("\n", request.RecentContext);
-            messages.Add(new("system", $"Recent chat history from this SAME channel (for context, pronouns, and tone only — do NOT output or repeat these lines):\n{contextBlock}"));
+            messages.Add(new("system", $"Background chat log from this SAME channel (read-only reference for topic, names, and pronouns ONLY — do NOT repeat, echo, or carry over greetings, salutations, catchphrases, or sentences from these prior lines):\n{contextBlock}"));
         }
 
         messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage, request.Mode)));
 
+        int? maxTokens = _options.MaxTokens > 0
+            ? Math.Clamp(_options.MaxTokens, 16, 4096)
+            : null;
+
+        var reasoningEffort = _options.ReasoningEffort switch
+        {
+            ReasoningEffortMode.None => "none",
+            ReasoningEffortMode.Minimal => "minimal",
+            ReasoningEffortMode.Low => "low",
+            _ => null
+        };
+
         var payload = new ChatCompletionRequest(
             Model: _options.Model.Trim(),
             Messages: messages,
-            Temperature: _options.Temperature);
+            Temperature: _options.Temperature,
+            MaxTokens: maxTokens,
+            ReasoningEffort: reasoningEffort);
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
@@ -117,14 +131,32 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
 
             if (!response.IsSuccessStatusCode)
             {
-                return Failure(sw, $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {TruncateError(responseBody)}");
+                var errorMessage = $"HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {TruncateError(responseBody)}";
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest &&
+                    reasoningEffort is not null &&
+                    responseBody.Contains("reasoning", StringComparison.OrdinalIgnoreCase))
+                {
+                    errorMessage += " Try setting Reasoning Effort to Default or Minimal for this model.";
+                }
+
+                return Failure(sw, errorMessage);
             }
 
             var parsed = JsonSerializer.Deserialize<ChatCompletionResponse>(responseBody, JsonOptions);
-            var content = parsed?.Choices?.FirstOrDefault()?.Message?.Content;
+            var choice = parsed?.Choices?.FirstOrDefault();
+            var content = choice?.Message?.Content;
+            var hitLengthLimit = string.Equals(choice?.FinishReason, "length", StringComparison.OrdinalIgnoreCase);
 
             if (string.IsNullOrWhiteSpace(content))
             {
+                if (hitLengthLimit)
+                {
+                    var capInfo = maxTokens.HasValue ? $" ({maxTokens.Value})" : string.Empty;
+                    return Failure(
+                        sw,
+                        $"LLM hit max_tokens{capInfo} before producing output (common with reasoning models). Increase Max Tokens or set 0 for provider default.");
+                }
+
                 return Failure(sw, "LLM returned an empty translation.");
             }
 
@@ -135,7 +167,8 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
                 Success: true,
                 TranslatedText: cleaned,
                 ProviderId: Id,
-                LatencyMs: sw.ElapsedMilliseconds);
+                LatencyMs: sw.ElapsedMilliseconds,
+                Truncated: hitLengthLimit);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -211,7 +244,9 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
     private sealed record ChatCompletionRequest(
         string Model,
         List<ChatMessagePayload> Messages,
-        double Temperature);
+        double Temperature,
+        int? MaxTokens = null,
+        string? ReasoningEffort = null);
 
     private sealed record ChatMessagePayload(string Role, string Content);
 
@@ -223,6 +258,7 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
     private sealed class Choice
     {
         public MessageContent? Message { get; set; }
+        public string? FinishReason { get; set; }
     }
 
     private sealed class MessageContent

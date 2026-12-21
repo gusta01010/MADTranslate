@@ -401,6 +401,13 @@ public sealed class OutboundChatHook : IDisposable
                     Success: true,
                     Mode: mode));
 
+                if (result.Truncated)
+                {
+                    _fileLogger?.Warn(
+                        "Outbound",
+                        $"Output hit max_tokens ({_config.MaxTokens}) on {effectiveChannel} ({result.ProviderId}); reply may be truncated.");
+                }
+
                 _fileLogger?.Info(
                     "Outbound",
                     _config.LogMessageContents

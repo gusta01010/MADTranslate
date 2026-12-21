@@ -75,4 +75,51 @@ public sealed class TextMacroMaskerTests
         Assert.Equal("curando ⟦0⟧ sem ⟦1⟧", masked.MaskedText);
         Assert.Equal("healing <2> without <recast.Benediction>", _masker.Restore("healing ⟦0⟧ without ⟦1⟧", masked.Tokens));
     }
+
+    [Theory]
+    [InlineData("ebaaa :>", "ebaaa ⟦0⟧", ":>")]
+    [InlineData("o/ pessoal", "⟦0⟧ pessoal", "o/")]
+    [InlineData("muito bom :D", "muito bom ⟦0⟧", ":D")]
+    [InlineData("socorro >.<", "socorro ⟦0⟧", ">.<")]
+    [InlineData("rico $_$", "rico ⟦0⟧", "$_$")]
+    [InlineData("adoro :3", "adoro ⟦0⟧", ":3")]
+    [InlineData("parabens (muito bom :D)", "parabens (muito bom ⟦0⟧)", ":D")]
+    public void MaskAndRestore_PreservesEmoticonsVerbatim(string input, string expectedMasked, string expectedEmoticon)
+    {
+        var masked = _masker.Mask(input);
+
+        Assert.True(masked.HasTranslatableText);
+        Assert.Equal(expectedMasked, masked.MaskedText);
+        Assert.Equal(expectedEmoticon, Assert.Single(masked.Tokens).OriginalValue);
+        Assert.Equal(input, _masker.Restore(masked.MaskedText, masked.Tokens));
+    }
+
+    [Theory]
+    [InlineData("encontro as 10:30")]
+    [InlineData("veja https://example.com")]
+    [InlineData("ratio 1:2 e 3:4")]
+    public void Mask_DoesNotMaskTimesUrlsOrRatiosAsEmoticons(string input)
+    {
+        var masked = _masker.Mask(input);
+
+        Assert.Empty(masked.Tokens);
+        Assert.Equal(input, masked.MaskedText);
+    }
+
+    [Fact]
+    public void Mask_MixesMacrosAndEmoticonsInOrder()
+    {
+        var input = "o/ galera <pos> :D";
+        var masked = _masker.Mask(input);
+
+        Assert.Equal("⟦1⟧ galera ⟦0⟧ ⟦2⟧", masked.MaskedText);
+        Assert.Equal("o/ everyone <pos> :D", _masker.Restore("⟦1⟧ everyone ⟦0⟧ ⟦2⟧", masked.Tokens));
+    }
+
+    [Fact]
+    public void Mask_DetectsNoTranslatableText_WhenOnlyEmoticons()
+    {
+        var masked = _masker.Mask(":> :D");
+        Assert.False(masked.HasTranslatableText);
+    }
 }

@@ -84,7 +84,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _fileLogger.Info(
             "Plugin",
-            $"Initialized (Enabled={_config.Enabled}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, FallbackEnabled={_config.EnableFallbackProvider}, Context={_config.ContextMessageCount}, Glossary={_config.Glossary.Count}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
+            $"Initialized (Enabled={_config.Enabled}, Mode={_config.DefaultMode}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, MaxTokens={_config.MaxTokens}, Reasoning={_config.ReasoningEffort}, FallbackEnabled={_config.EnableFallbackProvider}, Context={_config.ContextMessageCount}, Glossary={_config.Glossary.Count}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
     }
 
     private void ToggleEnabledFromDtrBar()
@@ -104,7 +104,9 @@ public sealed class Plugin : IDalamudPlugin
             Temperature: _config.Temperature,
             TimeoutSeconds: _config.TimeoutSeconds,
             ProviderId: "primary",
-            DisplayName: "Primary LLM");
+            DisplayName: "Primary LLM",
+            MaxTokens: _config.MaxTokens,
+            ReasoningEffort: _config.ReasoningEffort);
 
         var primaryProvider = new OpenAiCompatibleProvider(
             _httpClient,
@@ -124,7 +126,9 @@ public sealed class Plugin : IDalamudPlugin
                 Temperature: _config.Temperature,
                 TimeoutSeconds: _config.TimeoutSeconds,
                 ProviderId: "fallback",
-                DisplayName: "Fallback LLM");
+                DisplayName: "Fallback LLM",
+                MaxTokens: _config.MaxTokens,
+                ReasoningEffort: _config.ReasoningEffort);
 
             fallbackProvider = new OpenAiCompatibleProvider(
                 _httpClient,
@@ -232,7 +236,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _fileLogger.Info(
             "Config",
-            $"Saved (Enabled={_config.Enabled}, Mode={_config.DefaultMode}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Style={(_config.ActiveStylePresetName.Length == 0 ? "none" : _config.ActiveStylePresetName)}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, FallbackEnabled={_config.EnableFallbackProvider}, SkipTrivial={_config.SkipTrivialMessages}, AutoSplit={_config.AutoSplitLongMessages}, Context={_config.ContextMessageCount}, Styles={_config.StylePresets.Count}, Glossary={_config.Glossary.Count}, FileLogging={_config.EnableFileLogging}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
+            $"Saved (Enabled={_config.Enabled}, Mode={_config.DefaultMode}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Style={(_config.ActiveStylePresetName.Length == 0 ? "none" : _config.ActiveStylePresetName)}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, MaxTokens={_config.MaxTokens}, Reasoning={_config.ReasoningEffort}, FallbackEnabled={_config.EnableFallbackProvider}, SkipTrivial={_config.SkipTrivialMessages}, AutoSplit={_config.AutoSplitLongMessages}, Context={_config.ContextMessageCount}, Styles={_config.StylePresets.Count}, Glossary={_config.Glossary.Count}, FileLogging={_config.EnableFileLogging}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
     }
 
     public void Dispose()

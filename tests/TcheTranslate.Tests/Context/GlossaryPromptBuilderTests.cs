@@ -48,6 +48,9 @@ public sealed class GlossaryPromptBuilderTests
         Assert.Contains("Do NOT translate", prompt);
         Assert.Contains("scrambled word order", prompt);
         Assert.Contains("ohw are you", prompt);
+        Assert.Contains("elongations and interjections", prompt);
+        Assert.Contains("NEVER replace one emoticon with another", prompt);
+        Assert.Contains("ebaaa :> legal", prompt);
         Assert.DoesNotContain("pirate captain", prompt);
         Assert.DoesNotContain("into Japanese", prompt);
     }
@@ -69,6 +72,7 @@ public sealed class GlossaryPromptBuilderTests
         Assert.Contains("do NOT switch to English", prompt);
         Assert.Contains("Speak in refined archaic Eorzean prose.", prompt);
         Assert.Contains("Do NOT invent new facts", prompt);
+        Assert.Contains("Do NOT prepend greetings", prompt);
         Assert.Contains("bora logo que to sem tempo", prompt);
         Assert.DoesNotContain("into Japanese", prompt);
     }
@@ -87,7 +91,8 @@ public sealed class GlossaryPromptBuilderTests
         Assert.Contains("<<<i dont wanna go tehre rn>>>", grammarPrompt);
 
         var enhancePrompt = builder.BuildUserPrompt("lf tank p12s", "Japanese", ProcessingMode.Enhance);
-        Assert.Contains("Rewrite and polish", enhancePrompt);
+        Assert.Contains("Rewrite and polish ONLY this new FFXIV chat message", enhancePrompt);
+        Assert.Contains("do NOT repeat greetings", enhancePrompt);
         Assert.Contains("do NOT translate to English", enhancePrompt);
         Assert.Contains("<<<lf tank p12s>>>", enhancePrompt);
     }

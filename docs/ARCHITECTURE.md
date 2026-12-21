@@ -162,10 +162,10 @@ sequenceDiagram
   - Any other slash command (`/ac`, `/action`, `/macro`, `/micon`, `/echo`, `/gpose`, `/waymark`, `/countdown`, `/xlplugins`, plugin commands, etc.).
 - **UTF-8 & Font-Safe Sanitizer**: Strips `\r`, `\n`, `\0`, enforces FFXIV's 500-byte UTF-8 ceiling on valid UTF-8 rune boundaries, and optionally normalizes characters missing from FFXIV's default `AXIS` bitmap font (Latin Extended-A/B such as Esperanto `ĉ`/`ĵ`, Polish `ł`, Turkish `ş`/`ğ`/`ı`, decomposed combining marks, and typographic smart quotes/dashes) while preserving Latin-1 (`ç`, `ã`, `é`, `ñ`, `ü`) and Japanese/CJK intact.
 
-### 5.3 `SeString`, Macros & Link-State Preservation (`Core/Tokens`, `Plugin/Game/SeStringMasker`, `Plugin/Game/ChatLinkSnapshot`)
-- Protects both text macros (`<t>`, `<pos>`, `<flag>`, `<item>`, `<quest>`, `<status>`, `<pf>`, `<map>`, `<mo>`, `<1>`–`<8>`, `<se.1>`–`<se.16>`, `<recast.*>`) and binary `SeString` payloads (`AutoTranslatePayload`, `ItemPayload`, `MapLinkPayload`, `PlayerPayload`, `QuestPayload`, `StatusPayload`, `PartyFinderPayload`).
+### 5.3 `SeString`, Macros, Emoticons & Link-State Preservation (`Core/Tokens`, `Plugin/Game/SeStringMasker`, `Plugin/Game/ChatLinkSnapshot`)
+- Protects text macros (`<t>`, `<pos>`, `<flag>`, `<item>`, `<quest>`, `<status>`, `<pf>`, `<map>`, `<mo>`, `<1>`–`<8>`, `<se.1>`–`<se.16>`, `<recast.*>`), standalone emoticons/kaomoji (`:>`, `:<`, `:D`, `:d`, `:3`, `o/`, `\o/`, `>.<`, `o.o`, `^^`, `T_T`, `$_$`, etc. with strict token boundaries so URLs/times/ratios are untouched), and binary `SeString` payloads (`AutoTranslatePayload`, `ItemPayload`, `MapLinkPayload`, `PlayerPayload`, `QuestPayload`, `StatusPayload`, `PartyFinderPayload`).
 - Captures and restores transient `AgentChatLog` link state (`LinkedItem`, `LinkedItemName`, `ContextItemId`, `LinkedQuestId`, `ContextStatusId`, `LinkedPartyFinderId`) across async LLM calls so `<item>` / `<quest>` / `<status>` / `<pf>` remain clickable on re-injection.
-- Replaces each token with `⟦0⟧`, `⟦1⟧`, etc., instructs the LLM system prompt to preserve `⟦n⟧` verbatim, and restores them after processing (safely appending any dropped payload/macro). Local previews and history display readable labels (`[Item: ...]`, `[Map: ...]`, Auto-Translate text).
+- Replaces each token with `⟦0⟧`, `⟦1⟧`, etc., instructs the LLM system prompt to preserve `⟦n⟧` verbatim, and restores them safely via lambda replacement after processing (appending any dropped payload/macro/emoticon so LLMs can never mutate `:>` into `:D` or corrupt `$_$`). Local previews and history display readable labels (`[Item: ...]`, `[Map: ...]`, Auto-Translate text).
 
 ### 5.4 LLM Translation Providers (`Core/Providers`)
 Unified interface focused on fast, natural chat translation:
@@ -188,6 +188,7 @@ public interface ILlmTranslationProvider
 | **Ollama (Local)** | `http://localhost:11434/api/chat` | Free, private, offline local models (`qwen2.5:7b`, `gemma3:4b`, `llama3.2`) |
 
 - **Auto-Failover Chain**: Primary provider → optional Fallback provider on timeout, HTTP 429, or 5xx error.
+- **Output Cap & Reasoning Controls**: Optional `max_tokens` (`0` = omit / provider default, clamped `16–4096`) and `reasoning_effort` (`Default` omits field; `None` sends `"none"` to disable thinking on NanoGPT/OpenAI/Groq; `Minimal` / `Low` for models that disallow `"none"`). Parses `finish_reason == "length"` to surface clear truncation warnings and actionable errors when reasoning tokens exhaust the cap, and appends a hint when HTTP 400 rejects `reasoning_effort`.
 - **FFXIV-Aware System Prompt & Framed User Turn**: Concise, deterministic (`temperature: 0.1–0.2`), explicitly instructs the LLM to translate informal/slang/elongated chat into the target language without echoing the source, match capitalization and energy (ALL-CAPS vs. casual lowercase, emoticons), output **only** the translated chat message (delimiters/quotes stripped), keep `⟦n⟧` placeholders untouched, and apply user-defined FFXIV glossary terms (e.g., `TB`, `PF`, `LB3`, `MT/OT`). The user message is framed with `Translate the following FFXIV chat message into {Target} ... <<<{text}>>>` to prevent fast/distilled models from echoing bare inputs.
 
 ### 5.5 Rolling Context (`Core/Context`)
@@ -216,10 +217,10 @@ public interface ILlmTranslationProvider
 - **Server Info Bar (`IDtrBar`) Badge**: Compact always-visible status (`TcheTL: OFF` / `TcheTL: EN` / `TcheTL: GRAM` / `TcheTL: ENH` / `TcheTL: ...` while in-flight) — click toggles outbound processing on/off immediately; tooltip displays active mode, style preset, and model.
 - **Quick Subcommands (`/tche`)**: `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar|enhance`, `style <name|none>`, `help`.
 - **ImGui Settings Window (`Dalamud.Bindings.ImGui` + `WindowSystem`)**:
-  - **General Tab**: Master toggle, DtrBar toggle, local preview, font-safe normalization, trivial-chat instant skip, auto-split >500 bytes, default mode & style preset, Source/Target languages, bypass prefix (`!raw`), failure policy.
+  - **General Tab**: Master toggle, DtrBar toggle, local preview, font-safe normalization, trivial-chat instant skip, auto-split >500 bytes, default mode & style preset, Source/Target languages, bypass prefix (`!raw`), failure policy, and **Backup & Sharing (Export / Import Config)** via clipboard JSON (strips API keys by default; confirmation modal preserves omitted/empty keys).
   - **Channels Tab**: Per-channel outbound enable/disable + mode, target language, and style preset overrides.
-  - **Providers Tab**: Primary & optional Fallback OpenAI-compatible endpoints, temperature, timeout, masked API keys, and **Test Request** (honors current mode & style preset).
-  - **Prompt & Styles Tab**: Rolling context size, custom instructions, user-defined **Style Presets** (with built-in defaults), and FFXIV glossary table.
+  - **Providers Tab**: Primary & optional Fallback OpenAI-compatible endpoints, temperature, timeout, optional `max_tokens` & `reasoning_effort`, masked API keys, and **Test Request** (honors current mode & style preset).
+  - **Prompt & Styles Tab**: Rolling context size, custom instructions, user-defined **Style Presets** (with built-in defaults plus **Export / Import Presets** with merge or replace-all preview modal), and FFXIV glossary table.
   - **History & Logs Tab**: Daily file logging controls, Open Log Folder, and recent outbound messages (`Channel`, `Mode`, `Latency`, `Original`, `Output/Error`).
 
 ---
@@ -229,4 +230,4 @@ public interface ILlmTranslationProvider
 1. **Main-Thread Rule**: Never call `ShellCommandModule.ExecuteCommandInner`, `UIModule.ProcessChatBoxEntry`, `AgentChatLog`, or `IChatGui` off the main thread. Always marshal via `IFramework.RunOnFrameworkThread`.
 2. **No Blocking in Hooks**: Never call `.Result` or `.Wait()` inside intercepted hooks — returning early and dispatching async work guarantees zero frame hitching.
 3. **Clean Disposal**: Dispose `Hook<T>`, `ChatContextListener`, `IDtrBarEntry`, `ICommandManager` commands, `HttpClient`, `DailyFileLogger`, and `CancellationTokenSource` in `Plugin.Dispose()` for safe hot-reloading in Dalamud DevTools.
-4. **Secret Safety**: Store API keys locally in Dalamud plugin config, mask them in ImGui (`ImGuiInputTextFlags.Password`), and never log keys or auth headers via `IPluginLog` or `DailyFileLogger` (which also redacts `Bearer` / `sk-...` patterns defensively).
+4. **Secret Safety**: Store API keys locally in Dalamud plugin config, mask them in ImGui (`ImGuiInputTextFlags.Password`), exclude them by default on config export (`includeApiKeys = false`), preserve existing keys when imported JSON omits/blanks them, and never log keys or auth headers via `IPluginLog` or `DailyFileLogger` (which also redacts `Bearer` / `sk-...` patterns defensively).
