@@ -1,0 +1,19 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <AssemblyName>MADTranslate</AssemblyName>
+    <RootNamespace>MADTranslate.Plugin</RootNamespace>
+    <Version>0.1.0.0</Version>
+    <Authors>MADTranslate Contributors</Authors>
+    <Description>Automatic outgoing real-time LLM chat translator for Final Fantasy XIV.</Description>
+    <Use_Dalamud_Excel_Sheets>false</Use_Dalamud_Excel_Sheets>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MADTranslate.Core\MADTranslate.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="MADTranslate.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

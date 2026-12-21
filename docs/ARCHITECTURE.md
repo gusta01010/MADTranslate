@@ -204,18 +204,18 @@ public interface ILlmTranslationProvider
 - **Optional Auto-Split (>500 bytes)**: `Utf8ChatSanitizer.SplitForChat` splits long plain-text messages across multiple chat sends on word boundaries (falling back to Unicode `Rune` boundaries), preserving slash command prefixes on every chunk.
 
 ### 5.6 Observability & File Logging (`Core/Logging/DailyFileLogger.cs`)
-- **Dedicated Daily Log Files**: In addition to Dalamud's shared `dalamud.log` (`IPluginLog`), `TcheTranslate` writes structured, timestamped diagnostics to:
+- **Dedicated Daily Log Files**: In addition to Dalamud's shared `dalamud.log` (`IPluginLog`), `MADTranslate` writes structured, timestamped diagnostics to:
   ```text
-  %APPDATA%\XIVLauncher\pluginConfigs\TcheTranslate\logs\tchetranslate-YYYY-MM-DD.log
+  %APPDATA%\XIVLauncher\pluginConfigs\MADTranslate\logs\madtranslate-YYYY-MM-DD.log
   ```
 - **Format**: `[yyyy-MM-dd HH:mm:ss.fff zzz] [LEVEL] [Category] Message` (single-line sanitized to prevent log injection).
-- **Privacy-Safe Default**: `LogMessageContents` defaults to `false` (logs channel, provider, latency, UTF-8 byte counts, macro/payload counts, and errors only). Players can opt in to logging raw/translated message text from `/tche`.
-- **Rotation & Retention**: Rolls daily by local date and automatically deletes expired `tchetranslate-*.log` files older than `LogRetentionDays` (default `7`, configurable `1–30`).
+- **Privacy-Safe Default**: `LogMessageContents` defaults to `false` (logs channel, provider, latency, UTF-8 byte counts, macro/payload counts, and errors only). Players can opt in to logging raw/translated message text from `/mad`.
+- **Rotation & Retention**: Rolls daily by local date and automatically deletes expired `madtranslate-*.log` files older than `LogRetentionDays` (default `7`, configurable `1–30`).
 - **Secret Redaction**: Automatically masks `Bearer <token>` headers and `sk-...` / `sk-proj-...` key patterns before writing to disk.
 
 ### 5.7 UI & Quick Controls (`Plugin/UI`)
-- **Server Info Bar (`IDtrBar`) Badge**: Compact always-visible status (`TcheTL: OFF` / `TcheTL: EN` / `TcheTL: GRAM` / `TcheTL: ENH` / `TcheTL: ...` while in-flight) — click toggles outbound processing on/off immediately; tooltip displays active mode, style preset, and model.
-- **Quick Subcommands (`/tche`)**: `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar|enhance`, `style <name|none>`, `help`.
+- **Server Info Bar (`IDtrBar`) Badge**: Compact always-visible status (`MADTL: OFF` / `MADTL: EN` / `MADTL: GRAM` / `MADTL: ENH` / `MADTL: ...` while in-flight) — click toggles outbound processing on/off immediately; tooltip displays active mode, style preset, and model.
+- **Quick Subcommands (`/mad`)**: `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar|enhance`, `style <name|none>`, `help`.
 - **ImGui Settings Window (`Dalamud.Bindings.ImGui` + `WindowSystem`)**:
   - **General Tab**: Master toggle, DtrBar toggle, local preview, font-safe normalization, trivial-chat instant skip, auto-split >500 bytes, default mode & style preset, Source/Target languages, bypass prefix (`!raw`), failure policy, and **Backup & Sharing (Export / Import Config)** via clipboard JSON (strips API keys by default; confirmation modal preserves omitted/empty keys).
   - **Channels Tab**: Per-channel outbound enable/disable + mode, target language, and style preset overrides.

@@ -8,15 +8,15 @@ Each phase produces a testable milestone so core logic is verified before hookin
 **Goal**: Create a clean, buildable `.NET 10` solution with `Dalamud.NET.Sdk/15.0.0` and an xUnit test suite.
 
 - [x] Add `.gitignore` and `nuget.config` (ignoring `bin/`, `obj/`, `.vs/`, `Dalamud.NET.Sdk/`).
-- [x] Create `TcheTranslate.sln` with:
-  - `src/TcheTranslate.Core/TcheTranslate.Core.csproj` (`net10.0`)
-  - `src/TcheTranslate.Plugin/TcheTranslate.Plugin.csproj` (`Dalamud.NET.Sdk/15.0.0`)
-  - `tests/TcheTranslate.Tests/TcheTranslate.Tests.csproj` (`net10.0`, xUnit)
-- [x] Create `TcheTranslate.json` manifest.
-- [x] Implement minimal `Plugin.cs`, `Configuration.cs`, and a `/tche` slash command opening the initial `ImGui` settings window.
+- [x] Create `MADTranslate.sln` with:
+  - `src/MADTranslate.Core/MADTranslate.Core.csproj` (`net10.0`)
+  - `src/MADTranslate.Plugin/MADTranslate.Plugin.csproj` (`Dalamud.NET.Sdk/15.0.0`)
+  - `tests/MADTranslate.Tests/MADTranslate.Tests.csproj` (`net10.0`, xUnit)
+- [x] Create `MADTranslate.json` manifest.
+- [x] Implement minimal `Plugin.cs`, `Configuration.cs`, and a `/mad` slash command opening the initial `ImGui` settings window.
 - [x] **Verification**:
   - `dotnet test` passes (`1/1` passed).
-  - `dotnet build` compiles `TcheTranslate.dll` with `0 warnings, 0 errors` against Dalamud `15.x`.
+  - `dotnet build` compiles `MADTranslate.dll` with `0 warnings, 0 errors` against Dalamud `15.x`.
 
 ---
 
@@ -38,7 +38,7 @@ Each phase produces a testable milestone so core logic is verified before hookin
 
 - [x] Implement `OutboundCommandParser`:
   - Recognize chat prefixes (`/s`, `/p`, `/fc`, `/a`, `/sh`, `/y`, `/t First Last@World`, `/r`, `/l1`–`/l8`, `/cwl1`–`/cwl8`, `/n`, `/em`).
-  - Pass through all non-chat commands (`/ac`, `/macro`, `/echo`, `/gpose`, `/tche`, etc.) and empty-body channel switches (`/p`, `/fc`) untouched.
+  - Pass through all non-chat commands (`/ac`, `/macro`, `/echo`, `/gpose`, `/mad`, etc.) and empty-body channel switches (`/p`, `/fc`) untouched.
   - Handle instant bypass prefix both at the start (`!raw /p o/`) and after a channel command (`/p !raw o/`).
 - [x] Implement `Utf8ChatSanitizer`:
   - Strip `\0` and control chars, collapse `\r`/`\n`/`\t` into single spaces.
@@ -57,9 +57,9 @@ Each phase produces a testable milestone so core logic is verified before hookin
 - [x] Suppress original raw send when a translatable message is detected and dispatch async LLM translation off-thread via `Task.Run`.
 - [x] Marshal translated result back to the main thread via `IFramework.RunOnFrameworkThread`, allocate native `Utf8String.FromString`, call `SanitizeString((AllowedEntities)0x27F, null)`, invoke `Original`, and free via `Dtor(true)`.
 - [x] Implement configurable failure policy (`NotifyOnly` via `IChatGui.PrintError` vs. `FallbackSendOriginalOnError`), optional local chat preview, and a **"Test Translation"** button in `ConfigWindow`.
-- [x] Implement dedicated daily file logging (`DailyFileLogger` in `Core/Logging`) writing to `%APPDATA%\XIVLauncher\pluginConfigs\TcheTranslate\logs\tchetranslate-YYYY-MM-DD.log` with retention cleanup, secret redaction (`Bearer`/`sk-...`), privacy-safe metadata-only default (`LogMessageContents = false`), UI controls, **Open Log Folder** button, and 7 unit tests.
+- [x] Implement dedicated daily file logging (`DailyFileLogger` in `Core/Logging`) writing to `%APPDATA%\XIVLauncher\pluginConfigs\MADTranslate\logs\madtranslate-YYYY-MM-DD.log` with retention cleanup, secret redaction (`Bearer`/`sk-...`), privacy-safe metadata-only default (`LogMessageContents = false`), UI controls, **Open Log Folder** button, and 7 unit tests.
 - [x] **In-Game Verification**:
-  - Loaded `src/TcheTranslate.Plugin/bin/x64/Debug/TcheTranslate.dll` in Dalamud `15.0.4.3`.
+  - Loaded `src/MADTranslate.Plugin/bin/x64/Debug/MADTranslate.dll` in Dalamud `15.0.4.3`.
   - Verified **Test Translation** (`2366ms–3078ms`) and **13 consecutive live outbound `/say` translations** via `ShellCommandModule.ExecuteCommandInner` across English, Japanese, Korean, and Spanish/Esperanto with zero errors, zero frame drops, and zero hook loops (`1471ms–29718ms` depending on upstream LLM latency).
 
 ---
@@ -73,7 +73,7 @@ Each phase produces a testable milestone so core logic is verified before hookin
 - [x] Implement `ChatLinkSnapshot` in `Plugin/Game/` capturing/restoring transient `AgentChatLog` link state (`LinkedItem`, `LinkedItemName`, `ContextItemId`, `LinkedQuestId`, `ContextStatusId`, `LinkedPartyFinderId`) across async translation so linked `<item>`/`<quest>`/`<status>`/`<pf>` stay clickable on re-injection.
 - [x] **Unit Test Verification**:
   - `61/61` xUnit tests pass (`202 ms`), covering `TextMacroMasker` (including `<item>` linking, chaining/reordering/dropped-token recovery), `OutboundContextBuffer` channel isolation, `GlossaryPromptBuilder` (anti-echo, casing/energy, framed user prompt), `TranslationHistoryBuffer`, `TranslationService` failover/no-op, and `NormalizeForFfxivFont` (Esperanto/Polish/Turkish/NFD/Japanese).
-- [x] **In-Game Verification** *(verified in `tchetranslate-2026-12-21.log`)*:
+- [x] **In-Game Verification** *(verified in `madtranslate-2026-12-21.log`)*:
   - Verified live outbound translations (`869ms` connection test), macro-only instant pass-through (`<pos>`, `<item>`), text macro masking (`macros=1`), `AutoTranslatePayload` detection + instant pass-through (`sePayloads=1`), and `ChatLinkSnapshot` item capture (`itemId=8914`, `itemId=8916`).
   - Verified `Enhance` Portuguese language lock with English style presets active (`"Ah, saudações, meu bom amigo!"`, `"Ah, vejo que se encontra em Empyreum, meu caro."`) and `TrivialChatFilter` bypass in `Enhance` mode (`"hi"`).
 
@@ -83,7 +83,7 @@ Each phase produces a testable milestone so core logic is verified before hookin
 **Goal**: Provide fast, clear in-game controls so players always know when outbound auto-translation is active.
 
 - [x] Implement `ActiveChannelResolver` mapping `RaptureShellModule.ChatType` → `ChatChannel` so per-channel rules apply even when typing without a `/s` or `/p` prefix.
-- [x] Implement `DtrBarController` (`IDtrBar`) showing live status (`TcheTL: OFF` / `TcheTL: EN` / `TcheTL: ...` while in-flight) with click-to-toggle and tooltip.
+- [x] Implement `DtrBarController` (`IDtrBar`) showing live status (`MADTL: OFF` / `MADTL: EN` / `MADTL: ...` while in-flight) with click-to-toggle and tooltip.
 - [x] Guard against late in-flight sends if the user toggles auto-translation off mid-request.
 - [x] Build 5-tab `ConfigWindow` using `Dalamud.Bindings.ImGui` and `WindowSystem`:
   - **General Tab**: Master toggle, DtrBar toggle, Source/Target languages, bypass prefix, local echo preview, error fallback policy.
@@ -97,16 +97,16 @@ Each phase produces a testable milestone so core logic is verified before hookin
 ---
 
 ## Phase 5.5: Writing Modes, Style Presets & Quality-of-Life
-**Goal**: Go beyond translation by making `TcheTranslate` a flexible, player-controlled writing assistant for FFXIV chat.
+**Goal**: Go beyond translation by making `MADTranslate` a flexible, player-controlled writing assistant for FFXIV chat.
 
 - [x] **Prompt Casing & Energy Preservation** (anti-echo rule, elongated words/slang, ALL-CAPS vs. lowercase, exact emoticon preservation, and framed `<<<...>>>` user prompt).
 - [x] **Removed Unused LRU Cache**: Dropped `MemoryLruCache` / `ITranslationCache` after outgoing logs showed `0` hits in `20` live messages, keeping the pipeline simple and always aligned with the active prompt, glossary, and model. Full macro/font normalization stays enabled inside **Test Request**.
 - [x] **Grammar Fix Only ("Grammarly Mode")**: Switchable `ProcessingMode` (`Translate` vs. `GrammarFix`) globally or per channel — hides unused language fields in UI, fixes transposed typos, missing accents, prepositions, punctuation, and scrambled word order in the same language (with few-shot prompt examples) while keeping casing/energy and macros intact.
 - [x] **Custom Style Presets (Personas)**: User-created named `StylePreset` entries injected into the system prompt (with one-click **Load Default Presets**: *Casual Gamer*, *Raid Callout*, *Polite / Formal*, *Archaic RP*), assignable globally or per channel.
-- [x] **Quick Chat Subcommands**: `TcheCommandParser` supporting `/tche`, `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar`, `style <name|none>`, and `help`.
+- [x] **Quick Chat Subcommands**: `MadCommandParser` supporting `/mad`, `on`, `off`, `toggle`, `lang <target>`, `mode translate|grammar`, `style <name|none>`, and `help`.
 - [x] **Trivial-Chat Instant Pass-Through**: `TrivialChatFilter` skips LLM calls (`0 ms`) for universal shorthand (`o/`, `gg`, `tyfp`, `lol`, `ok`, `brb`, `rdy`), laughter (`kkkkk`, `hahaha`), emoticons (`:d`, `o.o`, `>.<`, `^^`), numbers, and punctuation.
 - [x] **Optional Auto-Split (>500 bytes)**: `Utf8ChatSanitizer.SplitForChat` splits long plain-text messages across multiple chat lines on word boundaries (with Unicode `Rune` fallback), preserving command prefixes on every chunk.
-- [x] **Unit Test Verification**: `112/112` xUnit tests pass (`425 ms`), including `TrivialChatFilterTests`, `TcheCommandParserTests`, `GrammarFix`/style prompt tests, mode-isolated `OutboundContextBuffer`, `SplitForChat`, and `OpenAiCompatibleProvider` wire verification.
+- [x] **Unit Test Verification**: `112/112` xUnit tests pass (`425 ms`), including `TrivialChatFilterTests`, `MadCommandParserTests`, `GrammarFix`/style prompt tests, mode-isolated `OutboundContextBuffer`, `SplitForChat`, and `OpenAiCompatibleProvider` wire verification.
 
 ---
 
@@ -121,12 +121,12 @@ Each phase produces a testable milestone so core logic is verified before hookin
   - [x] **`Translate`**: Change language (+ optional Style Preset + same-channel context).
   - [x] **`GrammarFix`**: Pure typo, accent, preposition & word-order fix in the same language (**ignores** Style Presets and chat history so it stays strictly faithful).
   - [x] **`Enhance`**: Same-language rewrite/polish using the active **Style Preset** + same-channel context (never invents facts), with explicit input-language lock + multilingual PT/EN few-shot examples so English style presets never force English output.
-  - [x] Extended `TcheCommandParser` (`/tche mode translate|grammar|enhance`), `DtrBarController` (`TcheTL: ENH`), and **General** / **Channels** / **Prompt & Styles** / **History & Logs** UI tabs.
-- [x] **Unit Test Verification**: `117/117` xUnit tests pass (`229 ms`), covering `ChannelChatContextBuffer` (`0–20` cap, per-channel isolation, `GetSummary`), `GrammarFix` ignoring Style Presets, `Enhance` language-lock & applying Style Presets/context, and `/tche mode enhance`.
+  - [x] Extended `MadCommandParser` (`/mad mode translate|grammar|enhance`), `DtrBarController` (`MADTL: ENH`), and **General** / **Channels** / **Prompt & Styles** / **History & Logs** UI tabs.
+- [x] **Unit Test Verification**: `117/117` xUnit tests pass (`229 ms`), covering `ChannelChatContextBuffer` (`0–20` cap, per-channel isolation, `GetSummary`), `GrammarFix` ignoring Style Presets, `Enhance` language-lock & applying Style Presets/context, and `/mad mode enhance`.
 - [x] **Optional `max_tokens` & `reasoning_effort` Controls**: Added `MaxTokens` (`0` = omit / provider default, `16–4096`), `ReasoningEffortMode` (`Default`, `None`, `Minimal`, `Low`), `finish_reason == "length"` truncation detection (`TranslationResult.Truncated` + actionable empty-output error), and HTTP 400 reasoning hint in `OpenAiCompatibleProvider` + **Providers** tab.
-- [x] **Export / Import Presets & Full Config**: Added `ConfigTransferCodec` (`tchetranslate.presets` & `tchetranslate.config` v1 envelopes, raw array/single preset/raw `TcheTranslate.json` support, bounds clamping, format/version guards, API keys stripped by default on export and preserved when omitted/blank on import) with clipboard + preview/confirmation modals in **General** and **Prompt & Styles**.
+- [x] **Export / Import Presets & Full Config**: Added `ConfigTransferCodec` (`madtranslate.presets` & `madtranslate.config` v1 envelopes, plus backward-compatible import of legacy `tchetranslate.*` exports, raw array/single preset/raw `MADTranslate.json` support, bounds clamping, format/version guards, API keys stripped by default on export and preserved when omitted/blank on import) with clipboard + preview/confirmation modals in **General** and **Prompt & Styles**.
 - [x] **Emoticon Masking & Prompt Refinements**: Added deterministic standalone emoticon/kaomoji masking in `TextMacroMasker` (with lambda restore safety for `$` tokens and strict URL/time/ratio boundaries), anti-repetition rules preventing `Enhance`/context from repeating prior greetings, and `GrammarFix` preservation of expressive elongations (`142/142` tests passing in `555 ms`).
-- [x] **In-Game Verification** *(verified in `tchetranslate-2026-12-21.log`)*:
+- [x] **In-Game Verification** *(verified in `madtranslate-2026-12-21.log`)*:
   - Verified `Enhance` with custom `Wide-Eyed Sprout` & `Gentleman Inspector` personas, Portuguese language lock, live `ctx=1` / `ctx=2` same-channel context, `MaxTokens=513` + `Reasoning=Minimal` (`895ms–1658ms` on `google/gemini-3.5-flash-lite`), and `Custom Prompt Instructions` UI header fix.
 
 ---
