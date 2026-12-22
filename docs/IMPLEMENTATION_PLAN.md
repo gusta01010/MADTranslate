@@ -43,7 +43,7 @@ Each phase produces a testable milestone so core logic is verified before hookin
 - [x] Implement `Utf8ChatSanitizer`:
   - Strip `\0` and control chars, collapse `\r`/`\n`/`\t` into single spaces.
   - Enforce FFXIV's 500-byte UTF-8 ceiling on valid Unicode `Rune` boundaries while accounting for command prefix byte length.
-  - Add configurable `NormalizeForFfxivFont` (`Configuration.NormalizeForFfxivFont`, default `true`) to compose NFD accents (`e`+`́` → `é`) and convert unsupported Latin Extended-A/B glyphs (`ĉ` → `c`, `ĵ` → `j`, `ł` → `l`, `ş` → `s`, smart quotes/dashes/ellipsis) so FFXIV's `AXIS` font never renders `=` missing-glyph boxes, while keeping Latin-1 and Japanese intact.
+  - Add configurable `NormalizeForFfxivFont` (`Configuration.NormalizeForFfxivFont`, default `true`) to compose NFD accents (`e`+`́` → `é`), convert unsupported Latin Extended-A/B glyphs (`ĉ` → `c`, `ĵ` → `j`, `ł` → `l`, `ş` → `s`, smart quotes/dashes/ellipsis), and strip zero-width format chars (`U+200B`–`U+200F`, `U+2060`, `U+FEFF`), color emojis (`U+1F000–U+1FAFF`), variation selectors (`U+FE0E`/`U+FE0F`), and unassigned PUA codepoints (`U+E000–U+E01F`, `U+E0F0–U+F8FF`) so FFXIV's `AXIS` font never renders `=` missing-glyph boxes, while keeping Latin-1, Japanese/CJK, and active FFXIV icons (`U+E020–U+E0E9`) intact.
 - [x] **Verification**:
   - Unit tests cover all slash command variants, tells with `@World`, non-chat commands, bypass prefixes, and multibyte UTF-8 truncation (`ç`, `あ`, `😀`).
 

@@ -92,6 +92,25 @@ public sealed class Utf8ChatSanitizerTests
     }
 
     [Fact]
+    public void SanitizeSingleLine_StripsZeroWidthFormatCharacters()
+    {
+        var input = "he\u200Bllo\u200C wo\u200Drld\u2060\uFEFF!";
+        var result = Utf8ChatSanitizer.SanitizeSingleLine(input);
+        Assert.Equal("hello world!", result);
+    }
+
+    [Fact]
+    public void NormalizeForFfxivFont_StripsColorEmojisVariationSelectorsAndUnassignedPua_WhilePreservingFfxivIcons()
+    {
+        // 😂 (U+1F602), 🔥 (U+1F525), ❤️ (U+2764 + U+FE0F), unassigned PUA (U+E005, U+E0F5),
+        // zero-width space (U+200B), and active FFXIV HQ/Gil icons (U+E03C, U+E049).
+        var input = "gg😂🔥\u2764\uFE0F \uE005\uE0F5\u200B \uE03C\uE049!";
+        var normalized = Utf8ChatSanitizer.NormalizeForFfxivFont(input);
+
+        Assert.Equal("gg\u2764  \uE03C\uE049!", normalized);
+    }
+
+    [Fact]
     public void SplitForChat_FallsBackToRuneBoundaries_ForLongSingleToken()
     {
         var chunks = Utf8ChatSanitizer.SplitForChat("", "あいうえお", maxBytes: 6);

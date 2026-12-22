@@ -124,8 +124,9 @@ public static class Utf8ChatSanitizer
 
     /// <summary>
     /// Normalizes text so characters missing from FFXIV's default AXIS font (such as Latin Extended-A/B
-    /// diacritics like Esperanto ĉ/ĵ, Polish ł, Turkish ş/ğ/ı, combining marks, and typographic smart quotes)
-    /// are converted to clean renderable equivalents while preserving Latin-1 (PT/ES/FR/DE) and CJK/Japanese.
+    /// diacritics like Esperanto ĉ/ĵ, Polish ł, Turkish ş/ğ/ı, combining marks, smart quotes, color emojis,
+    /// zero-width format characters, and unassigned PUA glyphs outside U+E020–U+E0E9) are normalized or removed
+    /// while preserving Latin-1 (PT/ES/FR/DE), CJK/Japanese, and active FFXIV icons.
     /// </summary>
     public static string NormalizeForFfxivFont(string? input)
     {
@@ -138,8 +139,27 @@ public static class Utf8ChatSanitizer
         var composed = input.Normalize(NormalizationForm.FormC);
         var sb = new StringBuilder(composed.Length);
 
-        foreach (var ch in composed)
+        foreach (var rune in composed.EnumerateRunes())
         {
+            var value = rune.Value;
+
+            // Strip zero-width format characters, emoji variation selectors, color emojis (U+1F000–U+1FAFF),
+            // and unassigned PUA codepoints outside FFXIV's active icon range (U+E020–U+E0E9).
+            if (IsZeroWidthFormatRune(value) ||
+                value is 0xFE0E or 0xFE0F ||
+                value is >= 0x1F000 and <= 0x1FAFF ||
+                value is (>= 0xE000 and <= 0xE01F) or (>= 0xE0F0 and <= 0xF8FF))
+            {
+                continue;
+            }
+
+            if (!rune.IsBmp)
+            {
+                sb.Append(rune.ToString());
+                continue;
+            }
+
+            var ch = (char)value;
             switch (ch)
             {
                 case '\u201C' or '\u201D' or '\u201E' or '\u201F':
@@ -258,7 +278,7 @@ public static class Utf8ChatSanitizer
                 continue;
             }
 
-            if (char.IsControl(ch))
+            if (char.IsControl(ch) || IsZeroWidthFormatRune(ch))
             {
                 continue;
             }
@@ -270,6 +290,15 @@ public static class Utf8ChatSanitizer
         var result = sb.ToString();
         return trim ? result.Trim() : result;
     }
+
+    private static bool IsZeroWidthFormatRune(int value) => value is
+        0x200B or // Zero Width Space
+        0x200C or // Zero Width Non-Joiner
+        0x200D or // Zero Width Joiner
+        0x200E or // Left-to-Right Mark
+        0x200F or // Right-to-Left Mark
+        0x2060 or // Word Joiner
+        0xFEFF;   // Zero Width No-Break Space / BOM
 
     /// <summary>
     /// Truncates a string so its UTF-8 encoding does not exceed maxBytes, preserving valid Unicode scalar values.
