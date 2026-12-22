@@ -127,9 +127,10 @@ public sealed class GlossaryPromptBuilder
     public string BuildUserPrompt(
         string text,
         string targetLanguage,
-        ProcessingMode mode = ProcessingMode.Translate)
+        ProcessingMode mode = ProcessingMode.Translate,
+        string? regenerationHint = null)
     {
-        return mode switch
+        var basePrompt = mode switch
         {
             ProcessingMode.GrammarFix =>
                 $"Correct the spelling, accents, grammar, and word order in the SAME language for this FFXIV chat message (output ONLY the corrected message):\n<<<{text}>>>",
@@ -138,5 +139,12 @@ public sealed class GlossaryPromptBuilder
             _ =>
                 $"Translate the following FFXIV chat message into {targetLanguage.Trim()} (output ONLY the translation):\n<<<{text}>>>"
         };
+
+        if (string.IsNullOrWhiteSpace(regenerationHint))
+        {
+            return basePrompt;
+        }
+
+        return $"{basePrompt}\nAdditional adjustment requested by the player: {regenerationHint.Trim()}";
     }
 }

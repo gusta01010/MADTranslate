@@ -200,6 +200,13 @@ public sealed class ConfigWindow : Window
             changed = true;
         }
 
+        var previewBeforeSend = _config.PreviewBeforeSend;
+        if (ImGui.Checkbox("Preview before send (review, edit, cancel, or regenerate before sending)", ref previewBeforeSend))
+        {
+            _config.PreviewBeforeSend = previewBeforeSend;
+            changed = true;
+        }
+
         var fontSafe = _config.NormalizeForFfxivFont;
         if (ImGui.Checkbox("Normalize unsupported FFXIV font characters (e.g. ĉ -> c, smart quotes)", ref fontSafe))
         {

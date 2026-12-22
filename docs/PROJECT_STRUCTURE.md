@@ -70,6 +70,7 @@ ffxiv-translation-project/
 │       │   └── SeStringMasker.cs              # Preserves clickable links & Auto-Translate payloads
 │       └── UI/
 │           ├── DtrBarController.cs            # Server Info Bar quick toggle [MADTL: EN / OFF / ...]
+│           ├── PreviewWindow.cs               # Compact optional Preview Before Send review bar
 │           └── ConfigWindow.cs                # 5-tab ImGui settings & history window
 │
 └── tests/

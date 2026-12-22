@@ -131,6 +131,18 @@ Each phase produces a testable milestone so core logic is verified before hookin
 
 ---
 
+## Phase 5.7: Preview Before Send
+**Goal**: Let players optionally review, edit, cancel, or regenerate outbound drafts with a short steering hint before anything hits FFXIV chat (OFF by default to keep zero-friction instant chat intact).
+
+- [x] Add optional `RegenerationHint` to `TranslationRequest`, `GlossaryPromptBuilder.BuildUserPrompt`, and `OpenAiCompatibleProvider`.
+- [x] Add `PreviewBeforeSend` (`false` by default) to `Configuration`, `ConfigTransferCodec`, and **General** tab.
+- [x] Extract `PendingOutboundDraft`, shared `SendDraft`, and `RegenerateDraft` in `OutboundChatHook` so immediate-send and preview-send share the exact same encoding, link-snapshot restore, history, and logging path.
+- [x] Add compact floating `PreviewWindow` (queue counter, original text, editable draft + live UTF-8 byte count, **Send**, **Cancel**, **Regenerate** + one-line steering hint input, truncation/error display).
+- [x] Add unit tests for `RegenerationHint` prompt framing and `PreviewBeforeSend` config transfer round-trip (`144/144` tests passing).
+- [x] In-game verification of Preview Before Send (editing, cancelling, regenerating with a steering hint, and queued messages).
+
+---
+
 ## Phase 6: Hardening, CI & Packaging
 **Goal**: Stabilize for daily raiding/gameplay and optional custom Dalamud repository distribution.
 

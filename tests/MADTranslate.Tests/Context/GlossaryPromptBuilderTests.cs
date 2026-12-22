@@ -96,4 +96,20 @@ public sealed class GlossaryPromptBuilderTests
         Assert.Contains("do NOT translate to English", enhancePrompt);
         Assert.Contains("<<<lf tank p12s>>>", enhancePrompt);
     }
+
+    [Fact]
+    public void BuildUserPrompt_AppendsRegenerationHint_WhenProvided()
+    {
+        var builder = new GlossaryPromptBuilder();
+
+        var withHint = builder.BuildUserPrompt(
+            "oi tudo bem?",
+            "English",
+            ProcessingMode.Translate,
+            regenerationHint: "shorter and more casual");
+        Assert.Contains("Additional adjustment requested by the player: shorter and more casual", withHint);
+
+        var withoutHint = builder.BuildUserPrompt("oi tudo bem?", "English", ProcessingMode.Translate, "   ");
+        Assert.DoesNotContain("Additional adjustment", withoutHint);
+    }
 }

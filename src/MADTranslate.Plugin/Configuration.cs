@@ -63,6 +63,12 @@ public sealed class Configuration : IPluginConfiguration
     public bool ShowLocalPreview { get; set; } = true;
 
     /// <summary>
+    /// When enabled, holds completed outbound drafts in a compact floating preview bar
+    /// so the player can review, edit, cancel, or regenerate before sending.
+    /// </summary>
+    public bool PreviewBeforeSend { get; set; } = false;
+
+    /// <summary>
     /// Shows the compact quick-toggle badge in the FFXIV Server Info Bar (DtrBar).
     /// </summary>
     public bool ShowDtrBar { get; set; } = true;
@@ -311,6 +317,7 @@ public sealed class Configuration : IPluginConfiguration
             AutoSplitLongMessages = AutoSplitLongMessages,
             TranslateEmotes = TranslateEmotes,
             ShowLocalPreview = ShowLocalPreview,
+            PreviewBeforeSend = PreviewBeforeSend,
             ShowDtrBar = ShowDtrBar,
             NormalizeForFfxivFont = NormalizeForFfxivFont,
             ApiBaseUrl = ApiBaseUrl,
@@ -350,6 +357,7 @@ public sealed class Configuration : IPluginConfiguration
         AutoSplitLongMessages = payload.AutoSplitLongMessages;
         TranslateEmotes = payload.TranslateEmotes;
         ShowLocalPreview = payload.ShowLocalPreview;
+        PreviewBeforeSend = payload.PreviewBeforeSend;
         ShowDtrBar = payload.ShowDtrBar;
         NormalizeForFfxivFont = payload.NormalizeForFfxivFont;
         ApiBaseUrl = payload.ApiBaseUrl;

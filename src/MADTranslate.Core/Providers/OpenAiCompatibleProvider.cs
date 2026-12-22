@@ -81,7 +81,7 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
             messages.Add(new("system", $"Background chat log from this SAME channel (read-only reference for topic, names, and pronouns ONLY — do NOT repeat, echo, or carry over greetings, salutations, catchphrases, or sentences from these prior lines):\n{contextBlock}"));
         }
 
-        messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage, request.Mode)));
+        messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage, request.Mode, request.RegenerationHint)));
 
         int? maxTokens = _options.MaxTokens > 0
             ? Math.Clamp(_options.MaxTokens, 16, 4096)

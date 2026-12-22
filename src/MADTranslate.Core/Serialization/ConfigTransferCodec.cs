@@ -55,6 +55,7 @@ public sealed class ConfigTransferPayload
     public bool AutoSplitLongMessages { get; set; }
     public bool TranslateEmotes { get; set; }
     public bool ShowLocalPreview { get; set; } = true;
+    public bool PreviewBeforeSend { get; set; }
     public bool ShowDtrBar { get; set; } = true;
     public bool NormalizeForFfxivFont { get; set; } = true;
 
@@ -494,6 +495,7 @@ public static class ConfigTransferCodec
             AutoSplitLongMessages = source.AutoSplitLongMessages,
             TranslateEmotes = source.TranslateEmotes,
             ShowLocalPreview = source.ShowLocalPreview,
+            PreviewBeforeSend = source.PreviewBeforeSend,
             ShowDtrBar = source.ShowDtrBar,
             NormalizeForFfxivFont = source.NormalizeForFfxivFont,
             ApiBaseUrl = string.IsNullOrWhiteSpace(source.ApiBaseUrl) ? "https://api.openai.com/v1" : source.ApiBaseUrl.Trim(),

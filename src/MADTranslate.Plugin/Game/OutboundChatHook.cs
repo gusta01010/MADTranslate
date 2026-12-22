@@ -50,10 +50,39 @@ public sealed class OutboundChatHook : IDisposable
         Utf8String* command,
         UIModule* uiModule);
 
-    private enum InterceptOrigin
+    internal enum InterceptOrigin
     {
         ExecuteCommandInner,
         ProcessChatBoxEntry
+    }
+
+    public sealed class PendingOutboundDraft
+    {
+        internal InterceptOrigin Origin { get; init; }
+        internal nint A4 { get; init; }
+        internal bool SaveToHistory { get; init; }
+        internal ParsedOutboundMessage Parsed { get; init; } = null!;
+        internal SeStringMaskResult SeMask { get; init; } = null!;
+        internal TextMacroMaskResult MacroMask { get; init; } = null!;
+        internal ChatLinkSnapshot? LinkSnapshot { get; init; }
+        internal IReadOnlyList<string>? RecentContext { get; init; }
+
+        public ChatChannel Channel { get; init; }
+        public ProcessingMode Mode { get; init; }
+        public string SourceLanguage { get; init; } = "Auto";
+        public string TargetLanguage { get; init; } = "English";
+        public string StyleName { get; init; } = string.Empty;
+        public string? StyleInstructions { get; init; }
+        public string ReadableOriginal { get; init; } = string.Empty;
+        public string CommandPrefix => Parsed.CommandPrefix;
+        public bool HasBinaryPayloads => SeMask.HasBinaryPayloads;
+
+        public string DraftText { get; set; } = string.Empty;
+        public string ProviderId { get; set; } = string.Empty;
+        public long LatencyMs { get; set; }
+        public bool Truncated { get; set; }
+        public string? LastError { get; set; }
+        public bool IsRegenerating { get; set; }
     }
 
     private readonly Configuration _config;
@@ -62,6 +91,7 @@ public sealed class OutboundChatHook : IDisposable
     private readonly TranslationHistoryBuffer _historyBuffer;
     private readonly DailyFileLogger? _fileLogger;
     private readonly Action<int>? _onInFlightChanged;
+    private readonly Action<PendingOutboundDraft>? _onDraftReadyForPreview;
 
     private readonly OutboundCommandParser _parser = new();
     private readonly TextMacroMasker _macroMasker = new();
@@ -80,7 +110,8 @@ public sealed class OutboundChatHook : IDisposable
         ChannelChatContextBuffer chatContextBuffer,
         TranslationHistoryBuffer historyBuffer,
         DailyFileLogger? fileLogger = null,
-        Action<int>? onInFlightChanged = null)
+        Action<int>? onInFlightChanged = null,
+        Action<PendingOutboundDraft>? onDraftReadyForPreview = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _getTranslationService = getTranslationService ?? throw new ArgumentNullException(nameof(getTranslationService));
@@ -88,6 +119,7 @@ public sealed class OutboundChatHook : IDisposable
         _historyBuffer = historyBuffer ?? throw new ArgumentNullException(nameof(historyBuffer));
         _fileLogger = fileLogger;
         _onInFlightChanged = onInFlightChanged;
+        _onDraftReadyForPreview = onDraftReadyForPreview;
 
         var processChatBoxAddr = (nint)UIModule.MemberFunctionPointers.ProcessChatBoxEntry;
         _processChatBoxHook = PluginServices.GameInteropProvider.HookFromAddress<ProcessChatBoxEntryDelegate>(
@@ -336,83 +368,28 @@ public sealed class OutboundChatHook : IDisposable
                     ? Utf8ChatSanitizer.NormalizeForFfxivFont(restoredMacros)
                     : restoredMacros;
 
-                IReadOnlyList<byte[]> encodedChunks;
-                if (_config.AutoSplitLongMessages && !seMask.HasBinaryPayloads)
+                var draft = new PendingOutboundDraft
                 {
-                    var textChunks = Utf8ChatSanitizer.SplitForChat(
-                        parsed.CommandPrefix,
-                        displayTranslated,
-                        normalizeForFfxivFont: false);
-                    if (textChunks.Count == 0)
-                    {
-                        return;
-                    }
-
-                    var list = new List<byte[]>(textChunks.Count);
-                    foreach (var chunk in textChunks)
-                    {
-                        list.Add(Encoding.UTF8.GetBytes(chunk));
-                    }
-                    encodedChunks = list;
-                }
-                else
-                {
-                    var encodedBytes = _seStringMasker.RestoreToEncodedBytes(
-                        parsed.CommandPrefix,
-                        displayTranslated,
-                        seMask,
-                        normalizeForFfxivFont: false);
-                    if (encodedBytes.Length == 0)
-                    {
-                        return;
-                    }
-
-                    encodedChunks = [encodedBytes];
-                }
-
-                var totalOutputBytes = 0;
-                foreach (var c in encodedChunks)
-                {
-                    totalOutputBytes += c.Length;
-                }
-
-                var inputBytes = Encoding.UTF8.GetByteCount(parsed.Body);
-                var sourceLabel = $"{result.LatencyMs}ms";
-                var modeLabel = mode switch
-                {
-                    ProcessingMode.GrammarFix => "GRAM",
-                    ProcessingMode.Enhance => "ENH",
-                    _ => $"->{targetLanguage}"
+                    Origin = origin,
+                    A4 = a4,
+                    SaveToHistory = saveToHistory,
+                    Parsed = parsed,
+                    SeMask = seMask,
+                    MacroMask = macroMask,
+                    LinkSnapshot = linkSnapshot,
+                    RecentContext = recentContext,
+                    Channel = effectiveChannel,
+                    Mode = mode,
+                    SourceLanguage = _config.SourceLanguage,
+                    TargetLanguage = targetLanguage,
+                    StyleName = styleName,
+                    StyleInstructions = styleInstructions,
+                    ReadableOriginal = _seStringMasker.FormatReadableText(parsed.Body, seMask),
+                    DraftText = displayTranslated,
+                    ProviderId = result.ProviderId,
+                    LatencyMs = result.LatencyMs,
+                    Truncated = result.Truncated
                 };
-                var styleTag = string.IsNullOrWhiteSpace(styleName) ? string.Empty : $", style={styleName}";
-                var ctxTag = recentContext is { Count: > 0 } ? $", ctx={recentContext.Count}" : string.Empty;
-                var chunksTag = encodedChunks.Count > 1 ? $", chunks={encodedChunks.Count}" : string.Empty;
-                var readableOriginal = _seStringMasker.FormatReadableText(parsed.Body, seMask);
-                var readableTranslated = _seStringMasker.FormatReadableText(displayTranslated, seMask);
-
-                _historyBuffer.Add(new TranslationHistoryEntry(
-                    Timestamp: DateTimeOffset.Now,
-                    Channel: effectiveChannel,
-                    TargetLanguage: targetLanguage,
-                    OriginalText: readableOriginal,
-                    TranslatedText: readableTranslated,
-                    ProviderId: result.ProviderId,
-                    LatencyMs: result.LatencyMs,
-                    Success: true,
-                    Mode: mode));
-
-                if (result.Truncated)
-                {
-                    _fileLogger?.Warn(
-                        "Outbound",
-                        $"Output hit max_tokens ({_config.MaxTokens}) on {effectiveChannel} ({result.ProviderId}); reply may be truncated.");
-                }
-
-                _fileLogger?.Info(
-                    "Outbound",
-                    _config.LogMessageContents
-                        ? $"Processed via {origin} ({effectiveChannel}, {modeLabel}{styleTag}{ctxTag}, {result.ProviderId}, {sourceLabel}, {inputBytes}B->{totalOutputBytes}B{chunksTag}, macros={macroMask.Tokens.Count}, payloads={seMask.PayloadGroups.Count}): \"{readableOriginal}\" -> \"{readableTranslated}\""
-                        : $"Processed via {origin} ({effectiveChannel}, {modeLabel}{styleTag}{ctxTag}, {result.ProviderId}, {sourceLabel}, {inputBytes}B->{totalOutputBytes}B{chunksTag}, macros={macroMask.Tokens.Count}, payloads={seMask.PayloadGroups.Count}).");
 
                 await PluginServices.Framework.RunOnFrameworkThread(() =>
                 {
@@ -421,26 +398,16 @@ public sealed class OutboundChatHook : IDisposable
                         return;
                     }
 
-                    for (var i = 0; i < encodedChunks.Count; i++)
+                    if (_config.PreviewBeforeSend && _onDraftReadyForPreview is not null)
                     {
-                        if (i == 0)
-                        {
-                            linkSnapshot?.Restore();
-                        }
-
-                        SendEncodedToGame(encodedChunks[i], origin, a4, saveToHistory);
+                        _fileLogger?.Info(
+                            "Outbound",
+                            $"Queued draft for preview ({effectiveChannel}, {mode}, {result.ProviderId}, {result.LatencyMs}ms).");
+                        _onDraftReadyForPreview(draft);
+                        return;
                     }
 
-                    if (_config.ShowLocalPreview)
-                    {
-                        var prefixTag = mode switch
-                        {
-                            ProcessingMode.GrammarFix => "MADTranslate | GRAM",
-                            ProcessingMode.Enhance => "MADTranslate | ENH",
-                            _ => "MADTranslate"
-                        };
-                        PluginServices.ChatGui.Print($"[{prefixTag} | {sourceLabel}] {readableOriginal} -> {readableTranslated}");
-                    }
+                    SendDraftCore(draft, draft.DraftText, edited: false, fromPreview: false);
                 }).ConfigureAwait(false);
 
                 return;
@@ -487,6 +454,227 @@ public sealed class OutboundChatHook : IDisposable
         finally
         {
             NotifyInFlight(-1);
+        }
+    }
+
+    /// <summary>
+    /// Sends an approved (and optionally user-edited) preview draft on the Framework thread.
+    /// </summary>
+    public void SendDraft(PendingOutboundDraft draft, string finalText)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        if (_disposed)
+        {
+            return;
+        }
+
+        var normalizedInput = (finalText ?? string.Empty).Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var finalDisplay = _config.NormalizeForFfxivFont
+            ? Utf8ChatSanitizer.NormalizeForFfxivFont(normalizedInput)
+            : normalizedInput;
+
+        var edited = !string.Equals(finalDisplay, draft.DraftText, StringComparison.Ordinal);
+        draft.DraftText = finalDisplay;
+        SendDraftCore(draft, finalDisplay, edited, fromPreview: true);
+    }
+
+    public void CancelDraft(PendingOutboundDraft draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        _fileLogger?.Info("Outbound", $"Cancelled preview draft ({draft.Channel}, {draft.Mode}).");
+    }
+
+    /// <summary>
+    /// Regenerates a pending preview draft asynchronously using the original masks/context and an optional steering hint.
+    /// </summary>
+    public void RegenerateDraft(PendingOutboundDraft draft, string? hint, Action<PendingOutboundDraft, bool>? onCompleted = null)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        if (_disposed || draft.IsRegenerating)
+        {
+            return;
+        }
+
+        draft.IsRegenerating = true;
+        draft.LastError = null;
+        var cleanHint = string.IsNullOrWhiteSpace(hint) ? null : hint.Trim();
+
+        _ = Task.Run(async () =>
+        {
+            NotifyInFlight(+1);
+            try
+            {
+                var service = _getTranslationService();
+                var request = new TranslationRequest(
+                    Text: draft.MacroMask.MaskedText,
+                    SourceLanguage: draft.SourceLanguage,
+                    TargetLanguage: draft.TargetLanguage,
+                    Channel: draft.Channel,
+                    RecentContext: draft.RecentContext,
+                    Mode: draft.Mode,
+                    StyleInstructions: draft.StyleInstructions,
+                    RegenerationHint: cleanHint);
+
+                var result = await service.TranslateAsync(request, _disposeCts.Token).ConfigureAwait(false);
+                if (_disposed || _disposeCts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await PluginServices.Framework.RunOnFrameworkThread(() =>
+                {
+                    draft.IsRegenerating = false;
+                    if (result.Success && !string.IsNullOrWhiteSpace(result.TranslatedText))
+                    {
+                        var restored = _macroMasker.Restore(result.TranslatedText, draft.MacroMask.Tokens);
+                        draft.DraftText = _config.NormalizeForFfxivFont
+                            ? Utf8ChatSanitizer.NormalizeForFfxivFont(restored)
+                            : restored;
+                        draft.ProviderId = result.ProviderId;
+                        draft.LatencyMs = result.LatencyMs;
+                        draft.Truncated = result.Truncated;
+                        draft.LastError = null;
+
+                        _fileLogger?.Info(
+                            "Outbound",
+                            $"Regenerated preview draft ({draft.Channel}, {draft.Mode}, {result.ProviderId}, {result.LatencyMs}ms, hint={(cleanHint is not null)}).");
+                        onCompleted?.Invoke(draft, true);
+                    }
+                    else
+                    {
+                        draft.LastError = result.ErrorMessage ?? "Unknown error";
+                        _fileLogger?.Warn(
+                            "Outbound",
+                            $"Preview regeneration failed ({draft.Channel}, {result.ProviderId}, {result.LatencyMs}ms): {draft.LastError}");
+                        onCompleted?.Invoke(draft, false);
+                    }
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Plugin is unloading
+            }
+            catch (Exception ex)
+            {
+                _fileLogger?.Error("Outbound", "Unhandled exception during preview regeneration.", ex);
+                await PluginServices.Framework.RunOnFrameworkThread(() =>
+                {
+                    draft.IsRegenerating = false;
+                    draft.LastError = ex.Message;
+                    onCompleted?.Invoke(draft, false);
+                }).ConfigureAwait(false);
+            }
+            finally
+            {
+                NotifyInFlight(-1);
+            }
+        });
+    }
+
+    private void SendDraftCore(PendingOutboundDraft draft, string displayTranslated, bool edited, bool fromPreview)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(displayTranslated))
+        {
+            return;
+        }
+
+        IReadOnlyList<byte[]> encodedChunks;
+        if (_config.AutoSplitLongMessages && !draft.SeMask.HasBinaryPayloads)
+        {
+            var textChunks = Utf8ChatSanitizer.SplitForChat(
+                draft.Parsed.CommandPrefix,
+                displayTranslated,
+                normalizeForFfxivFont: false);
+            if (textChunks.Count == 0)
+            {
+                return;
+            }
+
+            var list = new List<byte[]>(textChunks.Count);
+            foreach (var chunk in textChunks)
+            {
+                list.Add(Encoding.UTF8.GetBytes(chunk));
+            }
+            encodedChunks = list;
+        }
+        else
+        {
+            var encodedBytes = _seStringMasker.RestoreToEncodedBytes(
+                draft.Parsed.CommandPrefix,
+                displayTranslated,
+                draft.SeMask,
+                normalizeForFfxivFont: false);
+            if (encodedBytes.Length == 0)
+            {
+                return;
+            }
+
+            encodedChunks = [encodedBytes];
+        }
+
+        var totalOutputBytes = 0;
+        foreach (var c in encodedChunks)
+        {
+            totalOutputBytes += c.Length;
+        }
+
+        var inputBytes = Encoding.UTF8.GetByteCount(draft.Parsed.Body);
+        var sourceLabel = $"{draft.LatencyMs}ms";
+        var modeLabel = draft.Mode switch
+        {
+            ProcessingMode.GrammarFix => "GRAM",
+            ProcessingMode.Enhance => "ENH",
+            _ => $"->{draft.TargetLanguage}"
+        };
+        var styleTag = string.IsNullOrWhiteSpace(draft.StyleName) ? string.Empty : $", style={draft.StyleName}";
+        var ctxTag = draft.RecentContext is { Count: > 0 } ? $", ctx={draft.RecentContext.Count}" : string.Empty;
+        var chunksTag = encodedChunks.Count > 1 ? $", chunks={encodedChunks.Count}" : string.Empty;
+        var previewTag = fromPreview ? (edited ? ", preview=edited" : ", preview=sent") : string.Empty;
+        var readableTranslated = _seStringMasker.FormatReadableText(displayTranslated, draft.SeMask);
+
+        _historyBuffer.Add(new TranslationHistoryEntry(
+            Timestamp: DateTimeOffset.Now,
+            Channel: draft.Channel,
+            TargetLanguage: draft.TargetLanguage,
+            OriginalText: draft.ReadableOriginal,
+            TranslatedText: readableTranslated,
+            ProviderId: draft.ProviderId,
+            LatencyMs: draft.LatencyMs,
+            Success: true,
+            Mode: draft.Mode));
+
+        if (draft.Truncated)
+        {
+            _fileLogger?.Warn(
+                "Outbound",
+                $"Output hit max_tokens ({_config.MaxTokens}) on {draft.Channel} ({draft.ProviderId}); reply may be truncated.");
+        }
+
+        _fileLogger?.Info(
+            "Outbound",
+            _config.LogMessageContents
+                ? $"Processed via {draft.Origin} ({draft.Channel}, {modeLabel}{styleTag}{ctxTag}{previewTag}, {draft.ProviderId}, {sourceLabel}, {inputBytes}B->{totalOutputBytes}B{chunksTag}, macros={draft.MacroMask.Tokens.Count}, payloads={draft.SeMask.PayloadGroups.Count}): \"{draft.ReadableOriginal}\" -> \"{readableTranslated}\""
+                : $"Processed via {draft.Origin} ({draft.Channel}, {modeLabel}{styleTag}{ctxTag}{previewTag}, {draft.ProviderId}, {sourceLabel}, {inputBytes}B->{totalOutputBytes}B{chunksTag}, macros={draft.MacroMask.Tokens.Count}, payloads={draft.SeMask.PayloadGroups.Count}).");
+
+        for (var i = 0; i < encodedChunks.Count; i++)
+        {
+            if (i == 0)
+            {
+                draft.LinkSnapshot?.Restore();
+            }
+
+            SendEncodedToGame(encodedChunks[i], draft.Origin, draft.A4, draft.SaveToHistory);
+        }
+
+        if (_config.ShowLocalPreview)
+        {
+            var prefixTag = draft.Mode switch
+            {
+                ProcessingMode.GrammarFix => "MADTranslate | GRAM",
+                ProcessingMode.Enhance => "MADTranslate | ENH",
+                _ => "MADTranslate"
+            };
+            PluginServices.ChatGui.Print($"[{prefixTag} | {sourceLabel}] {draft.ReadableOriginal} -> {readableTranslated}");
         }
     }
 

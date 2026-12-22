@@ -29,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly DtrBarController _dtrBarController;
     private readonly ChatContextListener _chatContextListener;
     private readonly ConfigWindow _configWindow;
+    private readonly PreviewWindow _previewWindow;
     private readonly OutboundChatHook _outboundChatHook;
 
     private volatile TranslationService _translationService = null!;
@@ -50,13 +51,20 @@ public sealed class Plugin : IDalamudPlugin
 
         _dtrBarController = new DtrBarController(_config, ToggleEnabledFromDtrBar);
         _chatContextListener = new ChatContextListener(_config, _chatContextBuffer);
+        _previewWindow = new PreviewWindow(
+            _config,
+            onSend: (draft, text) => _outboundChatHook?.SendDraft(draft, text),
+            onCancel: draft => _outboundChatHook?.CancelDraft(draft),
+            onRegenerate: (draft, hint, onDone) => _outboundChatHook?.RegenerateDraft(draft, hint, onDone));
+
         _outboundChatHook = new OutboundChatHook(
             _config,
             () => _translationService,
             _chatContextBuffer,
             _historyBuffer,
             _fileLogger,
-            onInFlightChanged: count => _dtrBarController.SetInFlightCount(count));
+            onInFlightChanged: count => _dtrBarController.SetInFlightCount(count),
+            onDraftReadyForPreview: draft => _previewWindow.Enqueue(draft));
 
         _configWindow = new ConfigWindow(
             _config,
@@ -67,6 +75,7 @@ public sealed class Plugin : IDalamudPlugin
             _fileLogger);
 
         _windowSystem.AddWindow(_configWindow);
+        _windowSystem.AddWindow(_previewWindow);
 
         PluginServices.CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
@@ -236,7 +245,7 @@ public sealed class Plugin : IDalamudPlugin
 
         _fileLogger.Info(
             "Config",
-            $"Saved (Enabled={_config.Enabled}, Mode={_config.DefaultMode}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Style={(_config.ActiveStylePresetName.Length == 0 ? "none" : _config.ActiveStylePresetName)}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, MaxTokens={_config.MaxTokens}, Reasoning={_config.ReasoningEffort}, FallbackEnabled={_config.EnableFallbackProvider}, SkipTrivial={_config.SkipTrivialMessages}, AutoSplit={_config.AutoSplitLongMessages}, Context={_config.ContextMessageCount}, Styles={_config.StylePresets.Count}, Glossary={_config.Glossary.Count}, FileLogging={_config.EnableFileLogging}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
+            $"Saved (Enabled={_config.Enabled}, Mode={_config.DefaultMode}, Source={_config.SourceLanguage}, Target={_config.TargetLanguage}, Style={(_config.ActiveStylePresetName.Length == 0 ? "none" : _config.ActiveStylePresetName)}, PreviewBeforeSend={_config.PreviewBeforeSend}, Model={_config.Model}, BaseUrl={_config.ApiBaseUrl}, MaxTokens={_config.MaxTokens}, Reasoning={_config.ReasoningEffort}, FallbackEnabled={_config.EnableFallbackProvider}, SkipTrivial={_config.SkipTrivialMessages}, AutoSplit={_config.AutoSplitLongMessages}, Context={_config.ContextMessageCount}, Styles={_config.StylePresets.Count}, Glossary={_config.Glossary.Count}, FileLogging={_config.EnableFileLogging}, LogMessageContents={_config.LogMessageContents}, RetentionDays={_config.LogRetentionDays}).");
     }
 
     public void Dispose()
@@ -248,6 +257,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginServices.PluginInterface.UiBuilder.OpenMainUi -= OpenConfigUi;
 
         PluginServices.CommandManager.RemoveHandler(CommandName);
+        _previewWindow.ClearAll();
         _windowSystem.RemoveAllWindows();
 
         _outboundChatHook.Dispose();

@@ -112,6 +112,7 @@ public sealed class ConfigTransferCodecTests
 
         var imported = result.Value!;
         Assert.True(imported.Enabled);
+        Assert.True(imported.PreviewBeforeSend);
         Assert.Equal(ProcessingMode.Enhance, imported.DefaultMode);
         Assert.Equal("Portuguese (BR)", imported.SourceLanguage);
         Assert.Equal("Japanese", imported.TargetLanguage);
@@ -223,6 +224,7 @@ public sealed class ConfigTransferCodecTests
     private static ConfigTransferPayload CreateSampleConfig() => new()
     {
         Enabled = true,
+        PreviewBeforeSend = true,
         DefaultMode = ProcessingMode.Enhance,
         SourceLanguage = "Portuguese (BR)",
         TargetLanguage = "Japanese",

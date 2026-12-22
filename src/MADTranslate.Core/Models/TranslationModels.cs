@@ -20,7 +20,8 @@ public sealed record TranslationRequest(
     ChatChannel Channel,
     IReadOnlyList<string>? RecentContext = null,
     ProcessingMode Mode = ProcessingMode.Translate,
-    string? StyleInstructions = null);
+    string? StyleInstructions = null,
+    string? RegenerationHint = null);
 
 /// <summary>
 /// Represents the outcome of an outbound LLM request.
