@@ -9,8 +9,9 @@ namespace MADTranslate.Plugin.Game;
 
 /// <summary>
 /// Strictly read-only listener for IChatGui.ChatMessage that buffers recent messages
-/// in memory per ChatChannel so outgoing Translate and Enhance requests understand the
-/// live conversation in the SAME channel. Zero inbound translation, printing, or disk logging.
+/// in a single unified in-memory ring buffer tagged by channel (and marking local player lines)
+/// so outgoing Translate and Enhance requests understand the live conversation across channels.
+/// Zero inbound translation, printing, or disk logging.
 /// </summary>
 public sealed class ChatContextListener : IDisposable
 {
@@ -46,12 +47,18 @@ public sealed class ChatContextListener : IDisposable
         }
 
         var sender = chatMessage.OriginalSender.ExtractText();
+        var localName = PluginServices.ObjectTable.LocalPlayer?.Name.TextValue;
+        var isLocalPlayer = chatMessage.LogKind == XivChatType.TellOutgoing ||
+                            (!string.IsNullOrWhiteSpace(localName) &&
+                             !string.IsNullOrWhiteSpace(sender) &&
+                             sender.Equals(localName, StringComparison.OrdinalIgnoreCase));
+
         if (chatMessage.LogKind == XivChatType.TellOutgoing && !string.IsNullOrWhiteSpace(sender))
         {
             sender = $"To {sender}";
         }
 
-        _buffer.Add(channel.Value, sender, text);
+        _buffer.Add(channel.Value, sender, text, isLocalPlayer);
     }
 
     public static ChatChannel? MapChatType(XivChatType chatType) => chatType switch

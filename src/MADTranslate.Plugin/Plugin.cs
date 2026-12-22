@@ -23,7 +23,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration _config;
     private readonly DailyFileLogger _fileLogger;
     private readonly HttpClient _httpClient = new();
-    private readonly ChannelChatContextBuffer _chatContextBuffer = new(maxPerChannel: 20);
+    private readonly ChannelChatContextBuffer _chatContextBuffer = new(maxMessages: 80);
     private readonly TranslationHistoryBuffer _historyBuffer = new(capacity: 50);
     private readonly WindowSystem _windowSystem = new("MADTranslate");
     private readonly DtrBarController _dtrBarController;

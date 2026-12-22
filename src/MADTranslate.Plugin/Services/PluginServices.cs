@@ -12,6 +12,7 @@ public sealed class PluginServices
     [PluginService] public static IFramework Framework { get; private set; } = null!;
     [PluginService] public static IGameInteropProvider GameInteropProvider { get; private set; } = null!;
     [PluginService] public static IDtrBar DtrBar { get; private set; } = null!;
+    [PluginService] public static IObjectTable ObjectTable { get; private set; } = null!;
     [PluginService] public static IPluginLog Log { get; private set; } = null!;
 
     public static void Initialize(IDalamudPluginInterface pluginInterface)

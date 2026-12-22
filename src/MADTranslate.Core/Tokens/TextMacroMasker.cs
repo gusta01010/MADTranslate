@@ -16,7 +16,7 @@ public sealed record TextMacroMaskResult(
 /// </summary>
 public sealed partial class TextMacroMasker
 {
-    public TextMacroMaskResult Mask(string input, int startIndex = 0)
+    public TextMacroMaskResult Mask(string input, int startIndex = 0, bool maskEmoticons = true)
     {
         if (string.IsNullOrEmpty(input))
         {
@@ -34,13 +34,16 @@ public sealed partial class TextMacroMasker
             return placeholder;
         });
 
-        masked = EmoticonRegex().Replace(masked, match =>
+        if (maskEmoticons)
         {
-            var idx = nextIndex++;
-            var placeholder = FormatPlaceholder(idx);
-            tokens.Add(new MaskedToken(idx, placeholder, match.Value));
-            return placeholder;
-        });
+            masked = EmoticonRegex().Replace(masked, match =>
+            {
+                var idx = nextIndex++;
+                var placeholder = FormatPlaceholder(idx);
+                tokens.Add(new MaskedToken(idx, placeholder, match.Value));
+                return placeholder;
+            });
+        }
 
         var hasTranslatableText = HasTextOutsidePlaceholders(masked);
         return new TextMacroMaskResult(masked, tokens, hasTranslatableText);

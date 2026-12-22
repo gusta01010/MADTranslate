@@ -3,27 +3,28 @@ using MADTranslate.Core.Models;
 namespace MADTranslate.Core.Context;
 
 /// <summary>
-/// Thread-safe, strictly in-memory per-channel ring buffer holding recent chat messages
-/// (from both other players and the local player) so outgoing LLM requests understand
-/// the active conversation without leaking context across channels.
+/// Thread-safe, strictly in-memory unified ring buffer holding recent chat messages
+/// across channels, tagged by source channel (e.g. <c>[say]</c>, <c>[party]</c>, <c>[ls1]</c>)
+/// and optionally marked <c>(you)</c> for the local player.
+/// Private <see cref="ChatChannel.Tell"/> lines are only returned when sending in Tell/Reply.
 /// </summary>
 public sealed class ChannelChatContextBuffer
 {
-    private readonly int _maxPerChannel;
+    private readonly int _maxMessages;
     private readonly Lock _lock = new();
-    private readonly Dictionary<ChatChannel, LinkedList<string>> _channels = new();
+    private readonly LinkedList<ContextEntry> _entries = new();
 
-    public ChannelChatContextBuffer(int maxPerChannel = 20)
+    public ChannelChatContextBuffer(int maxMessages = 80)
     {
-        if (maxPerChannel <= 0)
+        if (maxMessages <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(maxPerChannel), "Max messages per channel must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(maxMessages), "Max messages must be positive.");
         }
 
-        _maxPerChannel = maxPerChannel;
+        _maxMessages = maxMessages;
     }
 
-    public void Add(ChatChannel channel, string? senderName, string? messageText)
+    public void Add(ChatChannel channel, string? senderName, string? messageText, bool isLocalPlayer = false)
     {
         if (string.IsNullOrWhiteSpace(messageText))
         {
@@ -37,62 +38,60 @@ public sealed class ChannelChatContextBuffer
         }
 
         var cleanSender = CollapseLineBreaks(senderName);
-        var entry = string.IsNullOrWhiteSpace(cleanSender)
-            ? cleanText
-            : $"{cleanSender}: {cleanText}";
+        var formatted = FormatEntry(channel, cleanSender, cleanText, isLocalPlayer);
 
         lock (_lock)
         {
-            if (!_channels.TryGetValue(channel, out var list))
+            _entries.AddLast(new ContextEntry(channel, formatted));
+            while (_entries.Count > _maxMessages)
             {
-                list = new LinkedList<string>();
-                _channels[channel] = list;
-            }
-
-            list.AddLast(entry);
-            while (list.Count > _maxPerChannel)
-            {
-                list.RemoveFirst();
+                _entries.RemoveFirst();
             }
         }
     }
 
-    public IReadOnlyList<string> GetRecent(ChatChannel channel, int count)
+    /// <summary>
+    /// Returns up to <paramref name="count"/> most recent tagged lines in chronological order.
+    /// Includes all channels, except private <see cref="ChatChannel.Tell"/> entries are
+    /// omitted when <paramref name="currentChannel"/> is not Tell/Reply.
+    /// </summary>
+    public IReadOnlyList<string> GetRecent(ChatChannel currentChannel, int count)
     {
         if (count <= 0)
         {
             return Array.Empty<string>();
         }
 
+        var allowTell = currentChannel is ChatChannel.Tell or ChatChannel.Reply;
+
         lock (_lock)
         {
-            if (!_channels.TryGetValue(channel, out var list) || list.Count == 0)
+            if (_entries.Count == 0)
             {
                 return Array.Empty<string>();
             }
 
-            var take = Math.Min(count, list.Count);
-            var result = new List<string>(take);
-            var skip = list.Count - take;
-            var index = 0;
-
-            foreach (var item in list)
+            var matching = new List<string>(Math.Min(count, _entries.Count));
+            for (var node = _entries.Last; node is not null && matching.Count < count; node = node.Previous)
             {
-                if (index++ >= skip)
+                if (!allowTell && node.Value.Channel is ChatChannel.Tell or ChatChannel.Reply)
                 {
-                    result.Add(item);
+                    continue;
                 }
+
+                matching.Add(node.Value.FormattedLine);
             }
 
-            return result;
+            matching.Reverse();
+            return matching;
         }
     }
 
-    public int GetCount(ChatChannel channel)
+    public int GetCount()
     {
         lock (_lock)
         {
-            return _channels.TryGetValue(channel, out var list) ? list.Count : 0;
+            return _entries.Count;
         }
     }
 
@@ -100,21 +99,24 @@ public sealed class ChannelChatContextBuffer
     {
         lock (_lock)
         {
-            if (_channels.Count == 0)
+            if (_entries.Count == 0)
             {
                 return "empty";
             }
 
-            var parts = new List<string>(_channels.Count);
-            foreach (var (channel, list) in _channels)
+            var counts = new Dictionary<ChatChannel, int>();
+            foreach (var entry in _entries)
             {
-                if (list.Count > 0)
-                {
-                    parts.Add($"{channel} ({list.Count})");
-                }
+                counts[entry.Channel] = counts.TryGetValue(entry.Channel, out var c) ? c + 1 : 1;
             }
 
-            return parts.Count > 0 ? string.Join(", ", parts) : "empty";
+            var parts = new List<string>(counts.Count);
+            foreach (var (channel, count) in counts)
+            {
+                parts.Add($"[{FormatChannelTag(channel)}] ({count})");
+            }
+
+            return $"{_entries.Count} total — {string.Join(", ", parts)}";
         }
     }
 
@@ -122,8 +124,53 @@ public sealed class ChannelChatContextBuffer
     {
         lock (_lock)
         {
-            _channels.Clear();
+            _entries.Clear();
         }
+    }
+
+    public static string FormatChannelTag(ChatChannel channel) => channel switch
+    {
+        ChatChannel.Say => "say",
+        ChatChannel.Party => "party",
+        ChatChannel.Alliance => "alliance",
+        ChatChannel.FreeCompany => "fc",
+        ChatChannel.Shout => "shout",
+        ChatChannel.Yell => "yell",
+        ChatChannel.Tell or ChatChannel.Reply => "tell",
+        ChatChannel.NoviceNetwork => "nn",
+        ChatChannel.Emote => "emote",
+        ChatChannel.Linkshell1 => "ls1",
+        ChatChannel.Linkshell2 => "ls2",
+        ChatChannel.Linkshell3 => "ls3",
+        ChatChannel.Linkshell4 => "ls4",
+        ChatChannel.Linkshell5 => "ls5",
+        ChatChannel.Linkshell6 => "ls6",
+        ChatChannel.Linkshell7 => "ls7",
+        ChatChannel.Linkshell8 => "ls8",
+        ChatChannel.CrossWorldLinkshell1 => "cwls1",
+        ChatChannel.CrossWorldLinkshell2 => "cwls2",
+        ChatChannel.CrossWorldLinkshell3 => "cwls3",
+        ChatChannel.CrossWorldLinkshell4 => "cwls4",
+        ChatChannel.CrossWorldLinkshell5 => "cwls5",
+        ChatChannel.CrossWorldLinkshell6 => "cwls6",
+        ChatChannel.CrossWorldLinkshell7 => "cwls7",
+        ChatChannel.CrossWorldLinkshell8 => "cwls8",
+        _ => "chat"
+    };
+
+    private static string FormatEntry(ChatChannel channel, string cleanSender, string cleanText, bool isLocalPlayer)
+    {
+        var tag = FormatChannelTag(channel);
+        if (isLocalPlayer)
+        {
+            return string.IsNullOrWhiteSpace(cleanSender)
+                ? $"[{tag}] (you): {cleanText}"
+                : $"[{tag}] (you) {cleanSender}: {cleanText}";
+        }
+
+        return string.IsNullOrWhiteSpace(cleanSender)
+            ? $"[{tag}] {cleanText}"
+            : $"[{tag}] {cleanSender}: {cleanText}";
     }
 
     private static string CollapseLineBreaks(string? input)
@@ -135,4 +182,6 @@ public sealed class ChannelChatContextBuffer
 
         return input.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Trim();
     }
+
+    private readonly record struct ContextEntry(ChatChannel Channel, string FormattedLine);
 }

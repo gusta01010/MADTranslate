@@ -64,6 +64,7 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
             return Failure(sw, $"Invalid LLM Base URL: '{_options.BaseUrl}'.");
         }
 
+        var hasPlaceholders = request.Text.Contains('⟦');
         var messages = new List<ChatMessagePayload>
         {
             new("system", _promptBuilder.BuildSystemPrompt(
@@ -73,16 +74,17 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
                 _customInstructions,
                 request.Mode,
                 request.StyleInstructions,
-                request.SpeakerGender))
+                request.SpeakerGender,
+                hasPlaceholders)),
+            new("user", _promptBuilder.BuildUserPrompt(
+                request.Text,
+                request.TargetLanguage,
+                request.Mode,
+                request.RegenerationHint,
+                request.SourceLanguage,
+                request.RecentContext,
+                request.Channel))
         };
-
-        if (request.RecentContext is { Count: > 0 })
-        {
-            var contextBlock = string.Join("\n", request.RecentContext);
-            messages.Add(new("system", $"Read-only same-channel chat log for topic, names, and pronouns only (stay strictly in <input>'s language, and vary your wording instead of recycling catchphrases or clauses already present in <context>):\n<context>\n{contextBlock}\n</context>"));
-        }
-
-        messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage, request.Mode, request.RegenerationHint)));
 
         int? maxTokens = _options.MaxTokens > 0
             ? Math.Clamp(_options.MaxTokens, 16, 4096)
@@ -161,7 +163,11 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
                 return Failure(sw, "LLM returned an empty translation.");
             }
 
-            var cleaned = StripWrappingQuotes(content.Trim());
+            var cleaned = ExtractAndCleanOutput(content);
+            if (string.IsNullOrWhiteSpace(cleaned))
+            {
+                return Failure(sw, "LLM returned an empty translation.");
+            }
             sw.Stop();
 
             return new TranslationResult(
@@ -201,9 +207,30 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
         return new Uri($"{trimmed}/chat/completions", UriKind.Absolute);
     }
 
-    private static string StripWrappingQuotes(string text)
+    private static string ExtractAndCleanOutput(string text)
     {
         var current = text.Trim();
+
+        var openIdx = current.IndexOf("<output>", StringComparison.OrdinalIgnoreCase);
+        if (openIdx >= 0)
+        {
+            var innerStart = openIdx + "<output>".Length;
+            var closeIdx = current.IndexOf("</output>", innerStart, StringComparison.OrdinalIgnoreCase);
+            current = closeIdx >= 0
+                ? current[innerStart..closeIdx].Trim()
+                : current[innerStart..].Trim();
+        }
+        else if (current.EndsWith("</output>", StringComparison.OrdinalIgnoreCase))
+        {
+            current = current[..^"</output>".Length].Trim();
+        }
+
+        if (current.Length >= 27 &&
+            current.StartsWith("<source_text>", StringComparison.OrdinalIgnoreCase) &&
+            current.EndsWith("</source_text>", StringComparison.OrdinalIgnoreCase))
+        {
+            current = current["<source_text>".Length..^"</source_text>".Length].Trim();
+        }
 
         if (current.Length >= 15 &&
             current.StartsWith("<input>", StringComparison.OrdinalIgnoreCase) &&

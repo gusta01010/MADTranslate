@@ -262,8 +262,11 @@ public sealed class OutboundChatHook : IDisposable
                     return false;
                 }
 
-                // Mask text macros (<t>, <pos>, <se.1>, <item>, etc.) using indices after any SeString payloads
-                var macroMask = _macroMasker.Mask(parsed.Body, startIndex: seMask.PayloadGroups.Count);
+                var effectiveMode = _config.ResolveMode(effectiveChannel);
+                var maskEmoticons = effectiveMode != ProcessingMode.Enhance || _config.PreserveEmoticonsInEnhance;
+
+                // Mask text macros (<t>, <pos>, <se.1>, <item>, etc.) and optionally emoticons using indices after any SeString payloads
+                var macroMask = _macroMasker.Mask(parsed.Body, startIndex: seMask.PayloadGroups.Count, maskEmoticons: maskEmoticons);
                 if (!macroMask.HasTranslatableText)
                 {
                     _fileLogger?.Debug("Outbound", $"Message on {effectiveChannel} contains only macros/links; passing through.");
@@ -272,7 +275,6 @@ public sealed class OutboundChatHook : IDisposable
 
                 // Instant 0 ms pass-through for trivial chat (shorthand, laughter, emoticons, numbers, punctuation)
                 // Bypassed in Enhance mode so even short greetings like "hi" get rewritten in the active persona.
-                var effectiveMode = _config.ResolveMode(effectiveChannel);
                 if (_config.SkipTrivialMessages &&
                     effectiveMode != ProcessingMode.Enhance &&
                     TrivialChatFilter.IsTrivial(macroMask.MaskedText))
@@ -332,7 +334,7 @@ public sealed class OutboundChatHook : IDisposable
                 ? null
                 : _config.FindStylePresetInstructions(styleName);
 
-            // Use real read-only same-channel chat history for Translate and Enhance (0-20 messages).
+            // Use unified read-only tagged chat history (0-80 messages) for Translate and Enhance.
             // GrammarFix omits chat history so it stays strictly faithful to the player's own sentence.
             var contextChannel = effectiveChannel == ChatChannel.Reply ? ChatChannel.Tell : effectiveChannel;
             var recentContext = mode != ProcessingMode.GrammarFix && _config.ContextMessageCount > 0

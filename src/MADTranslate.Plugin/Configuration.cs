@@ -85,6 +85,12 @@ public sealed class Configuration : IPluginConfiguration
     public bool NormalizeForFfxivFont { get; set; } = true;
 
     /// <summary>
+    /// When enabled, deterministically masks emoticons (e.g. :D, :&gt;, &gt;.&lt;) in Enhance mode so they are kept verbatim.
+    /// Turn off to let personas adapt or drop emoticons to match character voice.
+    /// </summary>
+    public bool PreserveEmoticonsInEnhance { get; set; } = true;
+
+    /// <summary>
     /// OpenAI-compatible base URL (e.g., "https://api.openai.com/v1" or "http://localhost:11434/v1").
     /// </summary>
     public string ApiBaseUrl { get; set; } = "https://api.openai.com/v1";
@@ -326,6 +332,7 @@ public sealed class Configuration : IPluginConfiguration
             PreviewBeforeSend = PreviewBeforeSend,
             ShowDtrBar = ShowDtrBar,
             NormalizeForFfxivFont = NormalizeForFfxivFont,
+            PreserveEmoticonsInEnhance = PreserveEmoticonsInEnhance,
             ApiBaseUrl = ApiBaseUrl,
             ApiKey = includeApiKeys ? ApiKey : null,
             Model = Model,
@@ -367,6 +374,7 @@ public sealed class Configuration : IPluginConfiguration
         PreviewBeforeSend = payload.PreviewBeforeSend;
         ShowDtrBar = payload.ShowDtrBar;
         NormalizeForFfxivFont = payload.NormalizeForFfxivFont;
+        PreserveEmoticonsInEnhance = payload.PreserveEmoticonsInEnhance;
         ApiBaseUrl = payload.ApiBaseUrl;
         if (!string.IsNullOrWhiteSpace(payload.ApiKey))
         {

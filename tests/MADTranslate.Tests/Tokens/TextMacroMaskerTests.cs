@@ -122,4 +122,14 @@ public sealed class TextMacroMaskerTests
         var masked = _masker.Mask(":> :D");
         Assert.False(masked.HasTranslatableText);
     }
+
+    [Fact]
+    public void Mask_LeavesEmoticonsUnmasked_WhenMaskEmoticonsIsFalse_WhileStillMaskingMacros()
+    {
+        var masked = _masker.Mask("hii <t> :D", maskEmoticons: false);
+
+        Assert.True(masked.HasTranslatableText);
+        Assert.Equal("hii ⟦0⟧ :D", masked.MaskedText);
+        Assert.Equal("<t>", Assert.Single(masked.Tokens).OriginalValue);
+    }
 }

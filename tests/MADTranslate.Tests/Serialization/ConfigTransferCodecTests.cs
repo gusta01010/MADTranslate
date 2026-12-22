@@ -113,6 +113,7 @@ public sealed class ConfigTransferCodecTests
         var imported = result.Value!;
         Assert.True(imported.Enabled);
         Assert.True(imported.PreviewBeforeSend);
+        Assert.False(imported.PreserveEmoticonsInEnhance);
         Assert.Equal(ProcessingMode.Enhance, imported.DefaultMode);
         Assert.Equal(PlayerGender.Male, imported.SpeakerGender);
         Assert.Equal("Portuguese (BR)", imported.SourceLanguage);
@@ -226,6 +227,7 @@ public sealed class ConfigTransferCodecTests
     {
         Enabled = true,
         PreviewBeforeSend = true,
+        PreserveEmoticonsInEnhance = false,
         DefaultMode = ProcessingMode.Enhance,
         SpeakerGender = PlayerGender.Male,
         SourceLanguage = "Portuguese (BR)",

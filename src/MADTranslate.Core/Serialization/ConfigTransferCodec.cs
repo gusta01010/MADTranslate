@@ -59,6 +59,7 @@ public sealed class ConfigTransferPayload
     public bool PreviewBeforeSend { get; set; }
     public bool ShowDtrBar { get; set; } = true;
     public bool NormalizeForFfxivFont { get; set; } = true;
+    public bool PreserveEmoticonsInEnhance { get; set; } = true;
 
     public string ApiBaseUrl { get; set; } = "https://api.openai.com/v1";
     public string? ApiKey { get; set; }
@@ -500,6 +501,7 @@ public static class ConfigTransferCodec
             PreviewBeforeSend = source.PreviewBeforeSend,
             ShowDtrBar = source.ShowDtrBar,
             NormalizeForFfxivFont = source.NormalizeForFfxivFont,
+            PreserveEmoticonsInEnhance = source.PreserveEmoticonsInEnhance,
             ApiBaseUrl = string.IsNullOrWhiteSpace(source.ApiBaseUrl) ? "https://api.openai.com/v1" : source.ApiBaseUrl.Trim(),
             ApiKey = primaryKey,
             Model = string.IsNullOrWhiteSpace(source.Model) ? "gpt-4o-mini" : source.Model.Trim(),
@@ -512,7 +514,7 @@ public static class ConfigTransferCodec
             FallbackApiKey = fallbackKey,
             FallbackModel = string.IsNullOrWhiteSpace(source.FallbackModel) ? "qwen2.5:7b" : source.FallbackModel.Trim(),
             FallbackSendOriginalOnError = source.FallbackSendOriginalOnError,
-            ContextMessageCount = Math.Clamp(source.ContextMessageCount, 0, 20),
+            ContextMessageCount = Math.Clamp(source.ContextMessageCount, 0, 80),
             CustomSystemInstructions = source.CustomSystemInstructions ?? string.Empty,
             StylePresets = presets,
             Glossary = glossary,

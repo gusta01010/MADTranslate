@@ -192,53 +192,25 @@ public sealed class ConfigWindow : Window
             _config.Enabled = enabled;
             changed = true;
         }
-
+        ImGui.SameLine(310);
         var showDtr = _config.ShowDtrBar;
-        if (ImGui.Checkbox("Show quick-toggle badge in Server Info Bar (DtrBar)", ref showDtr))
+        if (ImGui.Checkbox("Show DtrBar quick-toggle badge", ref showDtr))
         {
             _config.ShowDtrBar = showDtr;
             changed = true;
         }
 
-        var showPreview = _config.ShowLocalPreview;
-        if (ImGui.Checkbox("Show local preview in chat log", ref showPreview))
-        {
-            _config.ShowLocalPreview = showPreview;
-            changed = true;
-        }
-
         var previewBeforeSend = _config.PreviewBeforeSend;
-        if (ImGui.Checkbox("Preview before send (review, edit, cancel, or regenerate before sending)", ref previewBeforeSend))
+        if (ImGui.Checkbox("Preview before send (edit / regenerate)", ref previewBeforeSend))
         {
             _config.PreviewBeforeSend = previewBeforeSend;
             changed = true;
         }
-
-        var fontSafe = _config.NormalizeForFfxivFont;
-        if (ImGui.Checkbox("Normalize unsupported FFXIV font characters (e.g. ĉ -> c, smart quotes)", ref fontSafe))
+        ImGui.SameLine(310);
+        var showPreview = _config.ShowLocalPreview;
+        if (ImGui.Checkbox("Show local preview in chat log", ref showPreview))
         {
-            _config.NormalizeForFfxivFont = fontSafe;
-            changed = true;
-        }
-
-        var skipTrivial = _config.SkipTrivialMessages;
-        if (ImGui.Checkbox("Skip trivial chat instantly (o/, gg, tyfp, lol, emoticons, numbers)", ref skipTrivial))
-        {
-            _config.SkipTrivialMessages = skipTrivial;
-            changed = true;
-        }
-
-        var autoSplit = _config.AutoSplitLongMessages;
-        if (ImGui.Checkbox("Auto-split long plain-text messages (>500 UTF-8 bytes) across lines", ref autoSplit))
-        {
-            _config.AutoSplitLongMessages = autoSplit;
-            changed = true;
-        }
-
-        var fallbackOriginal = _config.FallbackSendOriginalOnError;
-        if (ImGui.Checkbox("Send original text if LLM fails (off = notify locally only)", ref fallbackOriginal))
-        {
-            _config.FallbackSendOriginalOnError = fallbackOriginal;
+            _config.ShowLocalPreview = showPreview;
             changed = true;
         }
 
@@ -273,18 +245,21 @@ public sealed class ConfigWindow : Window
             ImGui.TextDisabled("Active Style Preset: (ignored in Grammar Fix mode — stays faithful to your wording)");
         }
 
+        var sourceLang = _config.SourceLanguage;
+        var sourceLabel = _config.DefaultMode == ProcessingMode.Translate
+            ? "Source Language"
+            : "Language (Auto or lock)";
+        if (ImGui.InputText(sourceLabel, ref sourceLang, 64))
+        {
+            _config.SourceLanguage = sourceLang;
+        }
+        if (ImGui.IsItemDeactivatedAfterEdit())
+        {
+            changed = true;
+        }
+
         if (_config.DefaultMode == ProcessingMode.Translate)
         {
-            var sourceLang = _config.SourceLanguage;
-            if (ImGui.InputText("Source Language", ref sourceLang, 64))
-            {
-                _config.SourceLanguage = sourceLang;
-            }
-            if (ImGui.IsItemDeactivatedAfterEdit())
-            {
-                changed = true;
-            }
-
             var targetLang = _config.TargetLanguage;
             if (ImGui.InputText("Default Target Language", ref targetLang, 64))
             {
@@ -298,48 +273,80 @@ public sealed class ConfigWindow : Window
         else
         {
             var hint = _config.DefaultMode == ProcessingMode.Enhance
-                ? "Enhance mode rewrites and polishes text in the same language using your Style Preset."
-                : "Grammar Fix mode automatically detects and corrects text in the same language.";
+                ? "Leave as Auto to keep your input language, or enter a language (e.g. English, Portuguese) to lock Enhance output."
+                : "Leave as Auto to match your input language, or enter a language (e.g. English, Portuguese) to lock Grammar Fix output.";
             ImGui.TextDisabled(hint);
         }
 
-        var bypassPrefix = _config.BypassPrefix;
-        if (ImGui.InputText("Bypass Prefix", ref bypassPrefix, 32))
+        ImGui.Spacing();
+        if (ImGui.CollapsingHeader("Chat Behavior"))
         {
-            _config.BypassPrefix = bypassPrefix;
-        }
-        if (ImGui.IsItemDeactivatedAfterEdit())
-        {
-            changed = true;
+            var skipTrivial = _config.SkipTrivialMessages;
+            if (ImGui.Checkbox("Skip trivial chat instantly (o/, gg, tyfp, lol, emoticons, numbers)", ref skipTrivial))
+            {
+                _config.SkipTrivialMessages = skipTrivial;
+                changed = true;
+            }
+
+            var autoSplit = _config.AutoSplitLongMessages;
+            if (ImGui.Checkbox("Auto-split long plain-text messages (>500 UTF-8 bytes) across lines", ref autoSplit))
+            {
+                _config.AutoSplitLongMessages = autoSplit;
+                changed = true;
+            }
+
+            var fontSafe = _config.NormalizeForFfxivFont;
+            if (ImGui.Checkbox("Normalize unsupported FFXIV font characters (e.g. ĉ -> c, smart quotes)", ref fontSafe))
+            {
+                _config.NormalizeForFfxivFont = fontSafe;
+                changed = true;
+            }
+
+            var fallbackOriginal = _config.FallbackSendOriginalOnError;
+            if (ImGui.Checkbox("Send original text if LLM fails (off = notify locally only)", ref fallbackOriginal))
+            {
+                _config.FallbackSendOriginalOnError = fallbackOriginal;
+                changed = true;
+            }
+
+            var bypassPrefix = _config.BypassPrefix;
+            if (ImGui.InputText("Bypass Prefix", ref bypassPrefix, 32))
+            {
+                _config.BypassPrefix = bypassPrefix;
+            }
+            if (ImGui.IsItemDeactivatedAfterEdit())
+            {
+                changed = true;
+            }
+
+            ImGui.TextDisabled("Commands: /mad | on | off | toggle | lang <target> | mode translate|grammar|enhance | style <name|none>");
+            ImGui.TextDisabled("Tip: Prefix any message with the bypass prefix (e.g., !raw o/ or /p !raw o/) to send untranslated.");
         }
 
-        ImGui.TextDisabled("Commands: /mad | on | off | toggle | lang <target> | mode translate|grammar|enhance | style <name|none>");
-        ImGui.TextDisabled("Tip: Prefix any message with the bypass prefix (e.g., !raw o/ or /p !raw o/) to send untranslated.");
-
-        ImGui.Separator();
-        ImGui.TextUnformatted("Backup & Sharing (Export / Import)");
-
-        if (ImGui.Button("Export Config"))
+        if (ImGui.CollapsingHeader("Backup & Sharing (Export / Import)"))
         {
-            ExportConfigToClipboard();
-        }
-        ImGui.SameLine();
-        if (ImGui.Button("Import Config"))
-        {
-            _configImportText = ImGui.GetClipboardText() ?? string.Empty;
-            _configImportPreview = string.IsNullOrWhiteSpace(_configImportText)
-                ? null
-                : ConfigTransferCodec.ImportConfig(_configImportText);
-            _openImportConfigModal = true;
-        }
-        ImGui.SameLine();
-        ImGui.Checkbox("Include API keys on export (unsafe for sharing)", ref _includeApiKeysOnExport);
+            if (ImGui.Button("Export Config"))
+            {
+                ExportConfigToClipboard();
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Import Config"))
+            {
+                _configImportText = ImGui.GetClipboardText() ?? string.Empty;
+                _configImportPreview = string.IsNullOrWhiteSpace(_configImportText)
+                    ? null
+                    : ConfigTransferCodec.ImportConfig(_configImportText);
+                _openImportConfigModal = true;
+            }
+            ImGui.SameLine();
+            ImGui.Checkbox("Include API keys on export (unsafe for sharing)", ref _includeApiKeysOnExport);
 
-        if (!string.IsNullOrEmpty(_configTransferStatus))
-        {
-            ImGui.TextColored(
-                _configTransferIsError ? new Vector4(1f, 0.45f, 0.45f, 1f) : new Vector4(0.55f, 0.9f, 0.55f, 1f),
-                _configTransferStatus);
+            if (!string.IsNullOrEmpty(_configTransferStatus))
+            {
+                ImGui.TextColored(
+                    _configTransferIsError ? new Vector4(1f, 0.45f, 0.45f, 1f) : new Vector4(0.55f, 0.9f, 0.55f, 1f),
+                    _configTransferStatus);
+            }
         }
 
         return changed;
@@ -626,7 +633,7 @@ public sealed class ConfigWindow : Window
         var changed = false;
 
         var ctxCount = _config.ContextMessageCount;
-        if (ImGui.SliderInt("Same-Channel Chat Context (0-20 msgs)", ref ctxCount, 0, 20))
+        if (ImGui.SliderInt("Recent Chat Context (0-80 msgs)", ref ctxCount, 0, 80))
         {
             _config.ContextMessageCount = ctxCount;
         }
@@ -640,7 +647,14 @@ public sealed class ConfigWindow : Window
         {
             _chatContextBuffer.Clear();
         }
-        ImGui.TextDisabled($"Buffered: {_chatContextBuffer.GetSummary()} (read-only in-memory per channel; never logged or translated inbound).");
+        ImGui.TextDisabled($"Buffered: {_chatContextBuffer.GetSummary()} (unified in-memory buffer; /tell kept private to Tell/Reply; never logged or translated inbound).");
+
+        var preserveEmoticons = _config.PreserveEmoticonsInEnhance;
+        if (ImGui.Checkbox("Preserve emoticons verbatim in Enhance mode (off = persona may adapt/drop :D)", ref preserveEmoticons))
+        {
+            _config.PreserveEmoticonsInEnhance = preserveEmoticons;
+            changed = true;
+        }
 
         ImGui.Separator();
         ImGui.TextUnformatted("Custom Prompt Instructions");
@@ -1289,7 +1303,8 @@ public sealed class ConfigWindow : Window
             try
             {
                 var service = _getTranslationService();
-                var macroMask = _macroMasker.Mask(sample);
+                var maskEmoticons = mode != ProcessingMode.Enhance || _config.PreserveEmoticonsInEnhance;
+                var macroMask = _macroMasker.Mask(sample, maskEmoticons: maskEmoticons);
                 var result = await service.TranslateAsync(new TranslationRequest(
                     Text: macroMask.MaskedText,
                     SourceLanguage: _config.SourceLanguage,

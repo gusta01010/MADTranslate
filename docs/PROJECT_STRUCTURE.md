@@ -32,7 +32,7 @@ ffxiv-translation-project/
 │   │   ├── MADTranslate.Core.csproj
 │   │   ├── Models/
 │   │   │   ├── ChatChannel.cs                 # Supported outbound chat channels
-│   │   │   ├── TranslationModels.cs           # ProcessingMode, TranslationRequest & Result
+│   │   │   ├── TranslationModels.cs           # ProcessingMode, PlayerGender, TranslationRequest & Result
 │   │   │   └── ChannelAndHistoryModels.cs     # ChannelRule, StylePreset, GlossaryEntry, HistoryBuffer
 │   │   ├── Parsing/
 │   │   │   ├── OutboundCommandParser.cs       # Parses /p, /fc, /t Name@World, bypass prefix
@@ -44,11 +44,11 @@ ffxiv-translation-project/
 │   │   ├── Logging/
 │   │   │   └── DailyFileLogger.cs             # Thread-safe daily rolling log + retention & redaction
 │   │   ├── Context/
-│   │   │   ├── ChannelChatContextBuffer.cs    # Read-only in-memory per-channel context (0-20 msgs)
+│   │   │   ├── ChannelChatContextBuffer.cs    # Read-only unified tagged context buffer (0-80 msgs)
 │   │   │   └── GlossaryPromptBuilder.cs       # Builds prompts for Translate, GrammarFix & Enhance
 │   │   ├── Providers/
 │   │   │   ├── ILlmTranslationProvider.cs
-│   │   │   ├── OpenAiCompatibleOptions.cs
+│   │   │   ├── OpenAiCompatibleOptions.cs     # Endpoint options & ReasoningEffortMode
 │   │   │   └── OpenAiCompatibleProvider.cs    # OpenAI, Groq, OpenRouter, DeepSeek, Ollama /v1
 │   │   ├── Serialization/
 │   │   │   └── ConfigTransferCodec.cs         # Versioned JSON export/import for presets & config
@@ -66,7 +66,7 @@ ffxiv-translation-project/
 │       │   ├── OutboundChatHook.cs            # Hooks ExecuteCommandInner & ProcessChatBoxEntry
 │       │   ├── ActiveChannelResolver.cs       # Maps RaptureShellModule.ChatType -> ChatChannel
 │       │   ├── ChatLinkSnapshot.cs            # Captures/restores AgentChatLog link state (<item>, etc.)
-│       │   ├── ChatContextListener.cs         # Read-only IChatGui.ChatMessage buffer per channel
+│       │   ├── ChatContextListener.cs         # Read-only IChatGui.ChatMessage unified context listener
 │       │   └── SeStringMasker.cs              # Preserves clickable links & Auto-Translate payloads
 │       └── UI/
 │           ├── DtrBarController.cs            # Server Info Bar quick toggle [MADTL: EN / OFF / ...]
