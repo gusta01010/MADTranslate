@@ -69,7 +69,8 @@ public sealed class OpenAiCompatibleProviderTests
         Assert.False(doc.RootElement.TryGetProperty("reasoning_effort", out _));
         var messages = doc.RootElement.GetProperty("messages");
         Assert.Contains("Tankbuster", messages[0].GetProperty("content").GetString());
-        Assert.Contains("<<<puxa tudo>>>", messages[1].GetProperty("content").GetString());
+        Assert.Contains("<input>", messages[1].GetProperty("content").GetString());
+        Assert.Contains("puxa tudo", messages[1].GetProperty("content").GetString());
     }
 
     [Theory]
@@ -244,6 +245,41 @@ public sealed class OpenAiCompatibleProviderTests
     }
 
     [Fact]
+    public async Task TranslateAsync_StripsEchoedXmlInputTags()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var json = """
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "role": "assistant",
+                        "content": "<input>Wait... who?</input>"
+                      }
+                    }
+                  ]
+                }
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            http,
+            new OpenAiCompatibleOptions("https://api.example.com/v1", "key", "model"));
+
+        var result = await provider.TranslateAsync(new TranslationRequest(
+            "wait... who?", "Auto", "English", ChatChannel.Say, Mode: ProcessingMode.Enhance));
+
+        Assert.True(result.Success);
+        Assert.Equal("Wait... who?", result.TranslatedText);
+    }
+
+    [Fact]
     public async Task TranslateAsync_GrammarFixMode_SendsGrammarPromptAndStyleInstructions()
     {
         string? capturedBody = null;
@@ -287,9 +323,9 @@ public sealed class OpenAiCompatibleProviderTests
         Assert.NotNull(capturedBody);
         using var doc = JsonDocument.Parse(capturedBody!);
         var messages = doc.RootElement.GetProperty("messages");
-        Assert.Contains("SAME language", messages[0].GetProperty("content").GetString());
+        Assert.Contains("exact same language", messages[0].GetProperty("content").GetString());
         Assert.DoesNotContain("Sound super chill.", messages[0].GetProperty("content").GetString());
-        Assert.Contains("Correct the spelling", messages[1].GetProperty("content").GetString());
+        Assert.Contains("Correct spelling", messages[1].GetProperty("content").GetString());
     }
 
     [Fact]
@@ -336,8 +372,10 @@ public sealed class OpenAiCompatibleProviderTests
         using var doc = JsonDocument.Parse(capturedBody!);
         var messages = doc.RootElement.GetProperty("messages");
         Assert.Contains("Use refined Eorzean prose.", messages[0].GetProperty("content").GetString());
+        Assert.Contains("<context>", messages[1].GetProperty("content").GetString());
+        Assert.Contains("vary your wording", messages[1].GetProperty("content").GetString());
         Assert.Contains("Alice: Who do we still need?", messages[1].GetProperty("content").GetString());
-        Assert.Contains("Rewrite and polish", messages[2].GetProperty("content").GetString());
+        Assert.Contains("Rewrite <input> in its own exact language", messages[2].GetProperty("content").GetString());
     }
 
     [Fact]

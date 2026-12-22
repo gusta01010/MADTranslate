@@ -72,13 +72,14 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
                 _glossary,
                 _customInstructions,
                 request.Mode,
-                request.StyleInstructions))
+                request.StyleInstructions,
+                request.SpeakerGender))
         };
 
         if (request.RecentContext is { Count: > 0 })
         {
             var contextBlock = string.Join("\n", request.RecentContext);
-            messages.Add(new("system", $"Background chat log from this SAME channel (read-only reference for topic, names, and pronouns ONLY — do NOT repeat, echo, or carry over greetings, salutations, catchphrases, or sentences from these prior lines):\n{contextBlock}"));
+            messages.Add(new("system", $"Read-only same-channel chat log for topic, names, and pronouns only (stay strictly in <input>'s language, and vary your wording instead of recycling catchphrases or clauses already present in <context>):\n<context>\n{contextBlock}\n</context>"));
         }
 
         messages.Add(new("user", _promptBuilder.BuildUserPrompt(request.Text, request.TargetLanguage, request.Mode, request.RegenerationHint)));
@@ -203,6 +204,13 @@ public sealed class OpenAiCompatibleProvider : ILlmTranslationProvider
     private static string StripWrappingQuotes(string text)
     {
         var current = text.Trim();
+
+        if (current.Length >= 15 &&
+            current.StartsWith("<input>", StringComparison.OrdinalIgnoreCase) &&
+            current.EndsWith("</input>", StringComparison.OrdinalIgnoreCase))
+        {
+            current = current[7..^8].Trim();
+        }
 
         if (current.Length >= 6 && current.StartsWith("<<<", StringComparison.Ordinal) && current.EndsWith(">>>", StringComparison.Ordinal))
         {

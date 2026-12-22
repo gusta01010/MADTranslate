@@ -4,9 +4,9 @@ using MADTranslate.Core.Models;
 namespace MADTranslate.Core.Context;
 
 /// <summary>
-/// Builds concise, deterministic FFXIV-aware system prompts and framed user messages
+/// Builds concise, positive-framed FFXIV-aware system prompts and XML-delimited user messages
 /// for Translate, GrammarFix (faithful proofreading, ignores style presets),
-/// and Enhance (same-language rewrite/polish with strict input-language lock).
+/// and Enhance (same-language style editing with zero hardcoded language priming).
 /// </summary>
 public sealed class GlossaryPromptBuilder
 {
@@ -16,7 +16,8 @@ public sealed class GlossaryPromptBuilder
         IReadOnlyDictionary<string, string>? glossary = null,
         string? customInstructions = null,
         ProcessingMode mode = ProcessingMode.Translate,
-        string? styleInstructions = null)
+        string? styleInstructions = null,
+        PlayerGender speakerGender = PlayerGender.Unspecified)
     {
         var sb = new StringBuilder();
         var applyStyle = mode != ProcessingMode.GrammarFix && !string.IsNullOrWhiteSpace(styleInstructions);
@@ -28,61 +29,54 @@ public sealed class GlossaryPromptBuilder
             case ProcessingMode.GrammarFix:
                 sb.AppendLine("You are a real-time Final Fantasy XIV (FFXIV) in-game chat proofreader and grammar corrector.");
                 sb.AppendLine("Rules:");
-                sb.AppendLine("- ALWAYS rewrite the message into natural, fluent, grammatically correct phrasing in the SAME language as the input. Do NOT translate to another language.");
-                sb.AppendLine("- Fix ALL spelling mistakes and transposed typos (e.g., \"ohw\" -> \"how\"), missing accents (e.g., \"voce\" -> \"você\", \"nao\" -> \"não\"), wrong verb forms, missing prepositions, punctuation, and unnatural or scrambled word order.");
-                sb.AppendLine("- Do NOT leave broken word order untouched as \"intentional style\" — fix it so a native speaker would say it naturally.");
-                sb.AppendLine("- Do NOT rewrite into a different persona or add extra fluff; stay faithful to the player's original meaning and words.");
-                sb.AppendLine("- Only return the input unchanged if it is already completely natural and error-free.");
-                sb.AppendLine("- Output ONLY the corrected chat message. Do not add quotes, delimiters, explanations, notes, or prefixes.");
-                sb.AppendLine("- Match the original capitalization and energy (keep ALL-CAPS emphatic, keep casual lowercase lowercase, do not add unnecessary periods).");
-                sb.AppendLine("- Keep intentional expressive elongations and interjections unchanged (e.g., \"ebaaa\", \"oiii\", \"noooo\", \"yayyy\"); do NOT shorten them.");
-                sb.AppendLine("- Preserve all placeholder tokens like ⟦0⟧, ⟦1⟧, etc. verbatim in their natural position.");
-                sb.AppendLine("- Preserve player names, standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp), and ALL emoticons/kaomoji character-for-character (e.g., :>, :3, :D, :d, o/, >.<, o.o, ^^, T_T) — NEVER replace one emoticon with another.");
-                sb.AppendLine("- Output a single line with no line breaks.");
-                sb.AppendLine("Examples:");
-                sb.AppendLine("- Input: <<<ohw are you>>> -> Output: how are you");
-                sb.AppendLine("- Input: <<<drive a car you would?>>> -> Output: would you drive a car?");
-                sb.AppendLine("- Input: <<<voce pedir carona gostaria?>>> -> Output: você gostaria de pedir carona?");
-                sb.AppendLine("- Input: <<<ebaaa :> legal>>> -> Output: ebaaa :> legal");
+                sb.AppendLine("- Identify the language of <input> and write your entire response strictly in that exact same language.");
+                sb.AppendLine("- Fix spelling mistakes, transposed typos, missing diacritics/accents, verb forms, prepositions, punctuation, and unnatural or scrambled word order so it reads naturally to a native speaker.");
+                sb.AppendLine("- Stay faithful to the player's original meaning, wording, capitalization, and energy (preserve ALL-CAPS emphasis, casual lowercase, and intentional expressive elongations).");
+                sb.AppendLine("- Keep every placeholder token (⟦0⟧, ⟦1⟧, etc.), player name, and FFXIV term (TB, PF, LB3, MT, OT, gg, tyfp) verbatim.");
+                sb.AppendLine("- Output only the corrected chat message as plain text on a single line, with no quotes, tags, or commentary.");
                 break;
 
             case ProcessingMode.Enhance:
-                sb.AppendLine("You are a real-time Final Fantasy XIV (FFXIV) in-game chat writer and style editor.");
+                sb.AppendLine("You are a real-time Final Fantasy XIV (FFXIV) in-game chat style editor.");
                 sb.AppendLine("Rules:");
-                sb.AppendLine("- CRITICAL: Your output MUST be written in the EXACT same language as the input text inside <<<...>>>.");
-                sb.AppendLine("- Even though these instructions, the style preset, or chat history may be written in English, NEVER translate the input to English (Portuguese -> Portuguese, Japanese -> Japanese, Spanish -> Spanish, English -> English).");
+                sb.AppendLine("- Identify the language of <input> and write your entire response strictly in that exact same language.");
                 if (hasExplicitSource)
                 {
-                    sb.AppendLine($"- The output language is strictly {sourceLanguage.Trim()}.");
+                    sb.AppendLine($"- Write exclusively in {sourceLanguage.Trim()}.");
                 }
-                sb.AppendLine("- Fix any spelling, accent, grammar, or word-order errors, and express the player's exact intent more clearly or in the requested writing style/persona.");
-                sb.AppendLine("- Keep it concise and natural for in-game chat. Do NOT invent new facts, excuses, or details the player did not mean.");
-                sb.AppendLine("- Rewrite ONLY the new message inside <<<...>>>. Do NOT prepend greetings, salutations, catchphrases, or sentences from previous messages unless the input itself contains them.");
-                sb.AppendLine("- Output ONLY the enhanced chat message. Do not add quotes, delimiters, explanations, notes, or prefixes.");
-                sb.AppendLine("- Preserve all placeholder tokens like ⟦0⟧, ⟦1⟧, etc. verbatim in their natural position.");
-                sb.AppendLine("- Preserve player names, standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp), and ALL emoticons/kaomoji character-for-character (e.g., :>, :3, :D, :d, o/, >.<, o.o, ^^, T_T) — NEVER replace one emoticon with another.");
-                sb.AppendLine("- Output a single line with no line breaks.");
-                sb.AppendLine("Examples (notice the output ALWAYS stays in the input's language):");
-                sb.AppendLine("- Style: polite | Input: <<<bora logo que to sem tempo>>> -> Output: Vamos logo, por favor, estou com pouco tempo.");
-                sb.AppendLine("- Style: archaic RP | Input: <<<vamos ajudar aquele grupo>>> -> Output: Vamos, pois, prestar auxílio àquele grupo.");
-                sb.AppendLine("- Style: raid callout | Input: <<<everyone please stack in the middle right now>>> -> Output: Stack mid now!");
+                sb.AppendLine("- Polish grammar, spelling, and phrasing while applying the requested writing style/persona.");
+                sb.AppendLine("- Keep the player's core meaning and intent intact as a concise single chat line with actual words.");
+                sb.AppendLine("- Rewrite only <input>; treat any <context> strictly as background for topic, names, and pronouns, ignoring the language or openings of <context>.");
+                sb.AppendLine("- Keep every placeholder token (⟦0⟧, ⟦1⟧, etc.), player name, and FFXIV term (TB, PF, LB3, MT, OT, gg, tyfp) verbatim.");
+                sb.AppendLine("- Output only the final chat message as plain text on a single line, with no quotes, tags, or commentary.");
                 break;
 
             default:
                 var target = targetLanguage.Trim();
                 var sourceClause = hasExplicitSource
                     ? $"from {sourceLanguage.Trim()}"
-                    : "from whatever language the player writes";
+                    : "from the language of <input>";
 
                 sb.AppendLine($"You are a real-time Final Fantasy XIV (FFXIV) in-game chat translator translating {sourceClause} into {target}.");
                 sb.AppendLine("Rules:");
-                sb.AppendLine($"- ALWAYS translate the input text into {target}. Do NOT repeat or echo the source text unchanged unless it is genuinely already written in {target}.");
-                sb.AppendLine($"- Translate informal chat, missing accents (e.g., \"nao\" = \"não\"), typos, slang, and elongated words (e.g., \"issoooo\", \"plsss\") naturally into {target}.");
-                sb.AppendLine("- Output ONLY the translated chat message. Do not add quotes, delimiters, explanations, notes, or prefixes.");
-                sb.AppendLine("- Match the original capitalization and energy (keep ALL-CAPS emphatic, keep casual lowercase lowercase, do not add unnecessary periods).");
-                sb.AppendLine("- Preserve all placeholder tokens like ⟦0⟧, ⟦1⟧, etc. verbatim in their natural position.");
-                sb.AppendLine("- Preserve player names, standard FFXIV abbreviations (TB, PF, LB3, MT, OT, gg, tyfp), and ALL emoticons/kaomoji character-for-character (e.g., :>, :3, :D, :d, o/, >.<, o.o, ^^, T_T) — NEVER replace one emoticon with another.");
-                sb.AppendLine("- Output a single line with no line breaks.");
+                sb.AppendLine($"- Always produce a natural, idiomatic translation of <input> in {target}.");
+                sb.AppendLine($"- Interpret casual chat, slang, typos, missing diacritics, and expressive elongations naturally into {target}.");
+                sb.AppendLine("- Match the original capitalization, tone, and energy (preserve ALL-CAPS emphasis and casual lowercase).");
+                sb.AppendLine("- Keep every placeholder token (⟦0⟧, ⟦1⟧, etc.), player name, and FFXIV term (TB, PF, LB3, MT, OT, gg, tyfp) verbatim.");
+                sb.AppendLine($"- Output only the final {target} chat message as plain text on a single line, with no quotes, tags, or commentary.");
+                break;
+        }
+
+        switch (speakerGender)
+        {
+            case PlayerGender.Male:
+                sb.AppendLine("Speaker gender: Male. Use masculine grammatical agreement, adjectives, and first-person forms for the speaker whenever the output language marks gender.");
+                break;
+            case PlayerGender.Female:
+                sb.AppendLine("Speaker gender: Female. Use feminine grammatical agreement, adjectives, and first-person forms for the speaker whenever the output language marks gender.");
+                break;
+            case PlayerGender.Neutral:
+                sb.AppendLine("Speaker gender: Neutral / non-binary. Use gender-neutral phrasing for the speaker whenever the output language allows.");
                 break;
         }
 
@@ -90,7 +84,7 @@ public sealed class GlossaryPromptBuilder
         {
             if (mode == ProcessingMode.Enhance)
             {
-                sb.AppendLine("Writing style / persona (adapt this tone/style INTO the input's language; do NOT switch to English because these instructions are in English):");
+                sb.AppendLine("Writing style / persona (express only the tone/personality in the exact language of <input>; <input>'s language overrides any language or phrasing examples in this style):");
             }
             else
             {
@@ -121,8 +115,8 @@ public sealed class GlossaryPromptBuilder
     }
 
     /// <summary>
-    /// Wraps the raw chat text with an explicit directive so fast/distilled
-    /// models do not echo or drift from the requested mode or language.
+    /// Wraps the raw chat message in XML tags with a concise post-input recency anchor
+    /// so fast/distilled models lock onto the input's exact language and task.
     /// </summary>
     public string BuildUserPrompt(
         string text,
@@ -130,21 +124,27 @@ public sealed class GlossaryPromptBuilder
         ProcessingMode mode = ProcessingMode.Translate,
         string? regenerationHint = null)
     {
-        var basePrompt = mode switch
-        {
-            ProcessingMode.GrammarFix =>
-                $"Correct the spelling, accents, grammar, and word order in the SAME language for this FFXIV chat message (output ONLY the corrected message):\n<<<{text}>>>",
-            ProcessingMode.Enhance =>
-                $"Rewrite and polish ONLY this new FFXIV chat message following the active style (do NOT repeat greetings, openings, or lines from prior messages). KEEP the EXACT SAME language as the text inside <<<...>>> (do NOT translate to English). Output ONLY the rewritten message:\n<<<{text}>>>",
-            _ =>
-                $"Translate the following FFXIV chat message into {targetLanguage.Trim()} (output ONLY the translation):\n<<<{text}>>>"
-        };
+        var sb = new StringBuilder();
+        sb.AppendLine("<input>");
+        sb.AppendLine(text);
+        sb.AppendLine("</input>");
 
-        if (string.IsNullOrWhiteSpace(regenerationHint))
+        if (!string.IsNullOrWhiteSpace(regenerationHint))
         {
-            return basePrompt;
+            sb.AppendLine($"Player adjustment: {regenerationHint.Trim()}");
         }
 
-        return $"{basePrompt}\nAdditional adjustment requested by the player: {regenerationHint.Trim()}";
+        var directive = mode switch
+        {
+            ProcessingMode.GrammarFix =>
+                "Correct spelling, diacritics, grammar, and word order in <input>'s exact language. Output only the corrected single-line chat message.",
+            ProcessingMode.Enhance =>
+                "Rewrite <input> in its own exact language using the active style (ignoring any other language in <context> or the style), with fresh phrasing that avoids repeating catchphrases from <context>. Output only the single-line chat message.",
+            _ =>
+                $"Translate <input> naturally into {targetLanguage.Trim()}. Output only the single-line {targetLanguage.Trim()} message."
+        };
+
+        sb.Append(directive);
+        return sb.ToString();
     }
 }

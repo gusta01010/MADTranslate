@@ -140,6 +140,10 @@ Each phase produces a testable milestone so core logic is verified before hookin
 - [x] Add compact floating `PreviewWindow` (queue counter, original text, editable draft + live UTF-8 byte count, **Send**, **Cancel**, **Regenerate** + one-line steering hint input, truncation/error display).
 - [x] Add unit tests for `RegenerationHint` prompt framing and `PreviewBeforeSend` config transfer round-trip (`144/144` tests passing).
 - [x] In-game verification of Preview Before Send (editing, cancelling, regenerating with a steering hint, and queued messages).
+- [x] **Enhance Language Lock, Zero-Priming Prompt Overhaul & Speaker Gender** *(driven by live history screenshots)*:
+  - Eliminated Pink Elephant lexical priming by stripping all hardcoded language names and foreign sample words from `Enhance`, `GrammarFix`, `Translate`, and `SpeakerGender` prompts, switching to concise positive framing, `<input>...</input>` + `<context>...</context>` separation with anti-repetition variety & preset-language override rules, and a post-input recency anchor (`147/147` tests passing).
+  - Prevented `Enhance` personas from erasing words into pure silence/punctuation (e.g., `hi` → `...`).
+  - Added optional `PlayerGender` (`Unspecified` default, `Male`, `Female`, `Neutral`) with purely language-agnostic grammatical-agreement guidance.
 
 ---
 

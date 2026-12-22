@@ -64,6 +64,13 @@ public sealed class ConfigWindow : Window
         "Minimal",
         "Low"
     ];
+    private static readonly string[] SpeakerGenderLabels =
+    [
+        "Unspecified (default)",
+        "Male",
+        "Female",
+        "Neutral"
+    ];
 
     private readonly Configuration _config;
     private readonly Action _saveConfig;
@@ -241,6 +248,13 @@ public sealed class ConfigWindow : Window
         if (ImGui.Combo("Default Mode", ref modeIdx, GlobalModeLabels, GlobalModeLabels.Length))
         {
             _config.DefaultMode = (ProcessingMode)modeIdx;
+            changed = true;
+        }
+
+        var genderIdx = (int)_config.SpeakerGender;
+        if (ImGui.Combo("Speaker Gender", ref genderIdx, SpeakerGenderLabels, SpeakerGenderLabels.Length))
+        {
+            _config.SpeakerGender = (PlayerGender)genderIdx;
             changed = true;
         }
 
@@ -1282,7 +1296,8 @@ public sealed class ConfigWindow : Window
                     TargetLanguage: _config.TargetLanguage,
                     Channel: ChatChannel.Party,
                     Mode: mode,
-                    StyleInstructions: styleInstructions)).ConfigureAwait(false);
+                    StyleInstructions: styleInstructions,
+                    SpeakerGender: _config.SpeakerGender)).ConfigureAwait(false);
 
                 var label = $"{result.LatencyMs}ms";
                 var modeLabel = mode switch

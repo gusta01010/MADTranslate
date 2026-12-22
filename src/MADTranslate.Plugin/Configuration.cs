@@ -23,6 +23,11 @@ public sealed class Configuration : IPluginConfiguration
     public ProcessingMode DefaultMode { get; set; } = ProcessingMode.Translate;
 
     /// <summary>
+    /// Optional speaker gender hint for grammatical agreement in gendered languages.
+    /// </summary>
+    public PlayerGender SpeakerGender { get; set; } = PlayerGender.Unspecified;
+
+    /// <summary>
     /// Source language name or ISO code (e.g., "Portuguese (BR)", "Auto").
     /// </summary>
     public string SourceLanguage { get; set; } = "Auto";
@@ -309,6 +314,7 @@ public sealed class Configuration : IPluginConfiguration
         {
             Enabled = Enabled,
             DefaultMode = DefaultMode,
+            SpeakerGender = SpeakerGender,
             SourceLanguage = SourceLanguage,
             TargetLanguage = TargetLanguage,
             ActiveStylePresetName = ActiveStylePresetName,
@@ -349,6 +355,7 @@ public sealed class Configuration : IPluginConfiguration
 
         Enabled = payload.Enabled;
         DefaultMode = payload.DefaultMode;
+        SpeakerGender = payload.SpeakerGender;
         SourceLanguage = payload.SourceLanguage;
         TargetLanguage = payload.TargetLanguage;
         ActiveStylePresetName = payload.ActiveStylePresetName;

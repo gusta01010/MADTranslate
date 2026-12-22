@@ -11,6 +11,17 @@ public enum ProcessingMode
 }
 
 /// <summary>
+/// Optional speaker gender hint for grammatical agreement in gendered languages (e.g. PT, ES, FR, JP pronouns).
+/// </summary>
+public enum PlayerGender
+{
+    Unspecified = 0,
+    Male = 1,
+    Female = 2,
+    Neutral = 3
+}
+
+/// <summary>
 /// Represents a single outbound translation, grammar-fix, or style-enhance request.
 /// </summary>
 public sealed record TranslationRequest(
@@ -21,7 +32,8 @@ public sealed record TranslationRequest(
     IReadOnlyList<string>? RecentContext = null,
     ProcessingMode Mode = ProcessingMode.Translate,
     string? StyleInstructions = null,
-    string? RegenerationHint = null);
+    string? RegenerationHint = null,
+    PlayerGender SpeakerGender = PlayerGender.Unspecified);
 
 /// <summary>
 /// Represents the outcome of an outbound LLM request.

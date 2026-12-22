@@ -69,6 +69,7 @@ public sealed class OutboundChatHook : IDisposable
 
         public ChatChannel Channel { get; init; }
         public ProcessingMode Mode { get; init; }
+        public PlayerGender SpeakerGender { get; init; }
         public string SourceLanguage { get; init; } = "Auto";
         public string TargetLanguage { get; init; } = "English";
         public string StyleName { get; init; } = string.Empty;
@@ -345,7 +346,8 @@ public sealed class OutboundChatHook : IDisposable
                 Channel: effectiveChannel,
                 RecentContext: recentContext,
                 Mode: mode,
-                StyleInstructions: styleInstructions);
+                StyleInstructions: styleInstructions,
+                SpeakerGender: _config.SpeakerGender);
 
             var result = await service.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
             if (_disposed || cancellationToken.IsCancellationRequested)
@@ -380,6 +382,7 @@ public sealed class OutboundChatHook : IDisposable
                     RecentContext = recentContext,
                     Channel = effectiveChannel,
                     Mode = mode,
+                    SpeakerGender = _config.SpeakerGender,
                     SourceLanguage = _config.SourceLanguage,
                     TargetLanguage = targetLanguage,
                     StyleName = styleName,
@@ -513,7 +516,8 @@ public sealed class OutboundChatHook : IDisposable
                     RecentContext: draft.RecentContext,
                     Mode: draft.Mode,
                     StyleInstructions: draft.StyleInstructions,
-                    RegenerationHint: cleanHint);
+                    RegenerationHint: cleanHint,
+                    SpeakerGender: draft.SpeakerGender);
 
                 var result = await service.TranslateAsync(request, _disposeCts.Token).ConfigureAwait(false);
                 if (_disposed || _disposeCts.IsCancellationRequested)

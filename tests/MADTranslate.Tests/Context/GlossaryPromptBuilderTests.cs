@@ -7,7 +7,7 @@ namespace MADTranslate.Tests.Context;
 public sealed class GlossaryPromptBuilderTests
 {
     [Fact]
-    public void BuildSystemPrompt_TranslateMode_IncludesAntiEchoCasingStyleAndGlossary()
+    public void BuildSystemPrompt_TranslateMode_IncludesPositiveFramingCasingStyleAndGlossary()
     {
         var builder = new GlossaryPromptBuilder();
         var prompt = builder.BuildSystemPrompt(
@@ -22,10 +22,10 @@ public sealed class GlossaryPromptBuilderTests
             mode: ProcessingMode.Translate,
             styleInstructions: "Be concise and upbeat.");
 
-        Assert.Contains("whatever language the player writes", prompt);
+        Assert.Contains("from the language of <input>", prompt);
         Assert.Contains("into English", prompt);
-        Assert.Contains("Do NOT repeat or echo", prompt);
-        Assert.Contains("capitalization and energy", prompt);
+        Assert.Contains("natural, idiomatic translation of <input> in English", prompt);
+        Assert.Contains("capitalization, tone, and energy", prompt);
         Assert.Contains("Be concise and upbeat.", prompt);
         Assert.Contains("\"puxa tudo\" -> \"pull wall-to-wall\"", prompt);
         Assert.Contains("\"TB\" -> \"tankbuster\"", prompt);
@@ -34,7 +34,7 @@ public sealed class GlossaryPromptBuilderTests
     }
 
     [Fact]
-    public void BuildSystemPrompt_GrammarFixMode_IgnoresStylePresetAndFixesWordOrder()
+    public void BuildSystemPrompt_GrammarFixMode_IgnoresStylePresetAndHasNoLanguagePriming()
     {
         var builder = new GlossaryPromptBuilder();
         var prompt = builder.BuildSystemPrompt(
@@ -44,57 +44,83 @@ public sealed class GlossaryPromptBuilderTests
             styleInstructions: "Speak like a pirate captain!");
 
         Assert.Contains("proofreader and grammar corrector", prompt);
-        Assert.Contains("SAME language as the input", prompt);
-        Assert.Contains("Do NOT translate", prompt);
+        Assert.Contains("exact same language", prompt);
         Assert.Contains("scrambled word order", prompt);
-        Assert.Contains("ohw are you", prompt);
-        Assert.Contains("elongations and interjections", prompt);
-        Assert.Contains("NEVER replace one emoticon with another", prompt);
-        Assert.Contains("ebaaa :> legal", prompt);
+        Assert.Contains("expressive elongations", prompt);
         Assert.DoesNotContain("pirate captain", prompt);
-        Assert.DoesNotContain("into Japanese", prompt);
+        Assert.DoesNotContain("Portuguese", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("English", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Japanese", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Spanish", prompt, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void BuildSystemPrompt_EnhanceMode_AppliesStylePresetAndStaysSameLanguage()
+    public void BuildSystemPrompt_EnhanceMode_AppliesStyleAndContainsZeroHardcodedLanguages()
+    {
+        var builder = new GlossaryPromptBuilder();
+        var prompt = builder.BuildSystemPrompt(
+            sourceLanguage: "Auto",
+            targetLanguage: "Japanese",
+            mode: ProcessingMode.Enhance,
+            styleInstructions: "Speak in refined archaic Eorzean prose.",
+            speakerGender: PlayerGender.Male);
+
+        Assert.Contains("style editor", prompt);
+        Assert.Contains("exact same language", prompt);
+        Assert.Contains("concise single chat line with actual words", prompt);
+        Assert.Contains("ignoring the language or openings of <context>", prompt);
+        Assert.Contains("<input>'s language overrides any language", prompt);
+        Assert.Contains("Speak in refined archaic Eorzean prose.", prompt);
+        Assert.Contains("Speaker gender: Male", prompt);
+
+        // Zero hardcoded language names or Portuguese lexical priming
+        Assert.DoesNotContain("Portuguese", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("English", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Spanish", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Japanese", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("obrigado", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("bora", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("vamos", prompt, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildSystemPrompt_EnhanceMode_RespectsExplicitSourceLanguageWhenConfigured()
     {
         var builder = new GlossaryPromptBuilder();
         var prompt = builder.BuildSystemPrompt(
             sourceLanguage: "Portuguese (BR)",
             targetLanguage: "Japanese",
-            mode: ProcessingMode.Enhance,
-            styleInstructions: "Speak in refined archaic Eorzean prose.");
+            mode: ProcessingMode.Enhance);
 
-        Assert.Contains("style editor", prompt);
-        Assert.Contains("EXACT same language", prompt);
-        Assert.Contains("NEVER translate the input to English", prompt);
-        Assert.Contains("strictly Portuguese (BR)", prompt);
-        Assert.Contains("do NOT switch to English", prompt);
-        Assert.Contains("Speak in refined archaic Eorzean prose.", prompt);
-        Assert.Contains("Do NOT invent new facts", prompt);
-        Assert.Contains("Do NOT prepend greetings", prompt);
-        Assert.Contains("bora logo que to sem tempo", prompt);
-        Assert.DoesNotContain("into Japanese", prompt);
+        Assert.Contains("Write exclusively in Portuguese (BR).", prompt);
+        Assert.DoesNotContain("Japanese", prompt);
     }
 
     [Fact]
-    public void BuildUserPrompt_FramesMessageAccordingToMode()
+    public void BuildUserPrompt_FramesXmlInputWithPostInputRecencyAnchor()
     {
         var builder = new GlossaryPromptBuilder();
 
         var translatePrompt = builder.BuildUserPrompt("mas nao quero issoooo >.<", "Japanese", ProcessingMode.Translate);
-        Assert.Contains("into Japanese", translatePrompt);
-        Assert.Contains("<<<mas nao quero issoooo >.<>>>", translatePrompt);
+        Assert.Contains("<input>", translatePrompt);
+        Assert.Contains("mas nao quero issoooo >.<", translatePrompt);
+        Assert.Contains("</input>", translatePrompt);
+        Assert.EndsWith("Output only the single-line Japanese message.", translatePrompt);
 
         var grammarPrompt = builder.BuildUserPrompt("i dont wanna go tehre rn", "Japanese", ProcessingMode.GrammarFix);
-        Assert.Contains("SAME language", grammarPrompt);
-        Assert.Contains("<<<i dont wanna go tehre rn>>>", grammarPrompt);
+        Assert.Contains("<input>", grammarPrompt);
+        Assert.Contains("<input>'s exact language", grammarPrompt);
+        Assert.DoesNotContain("Japanese", grammarPrompt);
 
-        var enhancePrompt = builder.BuildUserPrompt("lf tank p12s", "Japanese", ProcessingMode.Enhance);
-        Assert.Contains("Rewrite and polish ONLY this new FFXIV chat message", enhancePrompt);
-        Assert.Contains("do NOT repeat greetings", enhancePrompt);
-        Assert.Contains("do NOT translate to English", enhancePrompt);
-        Assert.Contains("<<<lf tank p12s>>>", enhancePrompt);
+        var enhancePrompt = builder.BuildUserPrompt("wait... who?", "Japanese", ProcessingMode.Enhance);
+        Assert.Contains("<input>", enhancePrompt);
+        Assert.Contains("wait... who?", enhancePrompt);
+        Assert.Contains("Rewrite <input> in its own exact language", enhancePrompt);
+        Assert.Contains("ignoring any other language in <context> or the style", enhancePrompt);
+        Assert.Contains("fresh phrasing", enhancePrompt);
+        Assert.DoesNotContain("Japanese", enhancePrompt);
+        Assert.DoesNotContain("Portuguese", enhancePrompt);
+        Assert.DoesNotContain("English", enhancePrompt);
     }
 
     [Fact]
@@ -107,9 +133,32 @@ public sealed class GlossaryPromptBuilderTests
             "English",
             ProcessingMode.Translate,
             regenerationHint: "shorter and more casual");
-        Assert.Contains("Additional adjustment requested by the player: shorter and more casual", withHint);
+        Assert.Contains("Player adjustment: shorter and more casual", withHint);
 
         var withoutHint = builder.BuildUserPrompt("oi tudo bem?", "English", ProcessingMode.Translate, "   ");
-        Assert.DoesNotContain("Additional adjustment", withoutHint);
+        Assert.DoesNotContain("Player adjustment:", withoutHint);
+    }
+
+    [Fact]
+    public void BuildSystemPrompt_IncludesSpeakerGender_OnlyWhenSpecified_WithoutLanguagePriming()
+    {
+        var builder = new GlossaryPromptBuilder();
+
+        var unspecified = builder.BuildSystemPrompt("Auto", "TargetLang", speakerGender: PlayerGender.Unspecified);
+        Assert.DoesNotContain("Speaker gender:", unspecified);
+
+        var male = builder.BuildSystemPrompt("Auto", "TargetLang", speakerGender: PlayerGender.Male);
+        Assert.Contains("Speaker gender: Male", male);
+        Assert.Contains("masculine grammatical agreement", male);
+        Assert.DoesNotContain("Portuguese", male, StringComparison.OrdinalIgnoreCase);
+
+        var female = builder.BuildSystemPrompt("Auto", "TargetLang", speakerGender: PlayerGender.Female);
+        Assert.Contains("Speaker gender: Female", female);
+        Assert.Contains("feminine grammatical agreement", female);
+        Assert.DoesNotContain("Portuguese", female, StringComparison.OrdinalIgnoreCase);
+
+        var neutral = builder.BuildSystemPrompt("Auto", "TargetLang", speakerGender: PlayerGender.Neutral);
+        Assert.Contains("Speaker gender: Neutral", neutral);
+        Assert.Contains("gender-neutral phrasing", neutral);
     }
 }

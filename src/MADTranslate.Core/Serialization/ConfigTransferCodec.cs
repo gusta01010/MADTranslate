@@ -47,6 +47,7 @@ public sealed class ConfigTransferPayload
 {
     public bool Enabled { get; set; }
     public ProcessingMode DefaultMode { get; set; } = ProcessingMode.Translate;
+    public PlayerGender SpeakerGender { get; set; } = PlayerGender.Unspecified;
     public string SourceLanguage { get; set; } = "Auto";
     public string TargetLanguage { get; set; } = "English";
     public string ActiveStylePresetName { get; set; } = string.Empty;
@@ -487,6 +488,7 @@ public static class ConfigTransferCodec
         {
             Enabled = source.Enabled,
             DefaultMode = Enum.IsDefined(source.DefaultMode) ? source.DefaultMode : ProcessingMode.Translate,
+            SpeakerGender = Enum.IsDefined(source.SpeakerGender) ? source.SpeakerGender : PlayerGender.Unspecified,
             SourceLanguage = string.IsNullOrWhiteSpace(source.SourceLanguage) ? "Auto" : source.SourceLanguage.Trim(),
             TargetLanguage = string.IsNullOrWhiteSpace(source.TargetLanguage) ? "English" : source.TargetLanguage.Trim(),
             ActiveStylePresetName = activeStyle,

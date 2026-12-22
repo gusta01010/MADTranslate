@@ -114,6 +114,7 @@ public sealed class ConfigTransferCodecTests
         Assert.True(imported.Enabled);
         Assert.True(imported.PreviewBeforeSend);
         Assert.Equal(ProcessingMode.Enhance, imported.DefaultMode);
+        Assert.Equal(PlayerGender.Male, imported.SpeakerGender);
         Assert.Equal("Portuguese (BR)", imported.SourceLanguage);
         Assert.Equal("Japanese", imported.TargetLanguage);
         Assert.Equal("Sprout", imported.ActiveStylePresetName);
@@ -226,6 +227,7 @@ public sealed class ConfigTransferCodecTests
         Enabled = true,
         PreviewBeforeSend = true,
         DefaultMode = ProcessingMode.Enhance,
+        SpeakerGender = PlayerGender.Male,
         SourceLanguage = "Portuguese (BR)",
         TargetLanguage = "Japanese",
         ActiveStylePresetName = "Sprout",
